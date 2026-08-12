@@ -1,0 +1,68 @@
+/* Reset. Document-level only — chrome components carry their own styles inside
+ * their shadow roots. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--mk-color-bg);
+  color: var(--mk-color-text);
+  font-family: var(--mk-font-body);
+  font-size: var(--mk-font-size);
+  line-height: var(--mk-line-height);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+}
+
+::selection {
+  background: var(--mk-color-selection);
+}
+
+/* The app is a viewer, not a document: text selection is wanted, but dragging
+ * the UI around and native callouts are not. Re-enabled for the article below. */
+body {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Give the custom elements a layout box.
+ *
+ * Custom elements default to `display: inline`, which collapses block children.
+ *
+ * These declare *height* only, deliberately — never `display`. A document-level
+ * type selector beats a component's own `:host` rule (`:host` has the specificity
+ * of a single pseudo-class), so `mk-app { display: block }` here silently
+ * overrode `:host { display: flex }` inside the component: the sidebar and the
+ * content frame stacked vertically instead of sitting side by side, pushing the
+ * article below the fold. It looked like the document wasn't rendering at all.
+ *
+ * Each component owns its own `display` via `:host`. Anything this sheet needs to
+ * say about layout must not be a property the component also sets. */
+mk-app {
+  height: 100%;
+}
+
+mk-content {
+  display: block;
+}
+
+/* Focus rings only for keyboard users — a viewer clicked with a mouse shouldn't
+ * flash outlines. */
+:focus:not(:focus-visible) {
+  outline: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--mk-color-accent);
+  outline-offset: 2px;
+}

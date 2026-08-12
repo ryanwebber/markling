@@ -1,0 +1,69 @@
+/* Design tokens.
+ *
+ * On :root as custom properties, which is what makes them reachable from
+ * custom.css — overriding --mk-content-width or --mk-font-body restyles broadly
+ * without the user having to know our selectors. They also pierce shadow roots,
+ * so chrome components inherit them for free.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* Type */
+  --mk-font-body:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --mk-font-mono:
+    ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --mk-font-size: 16px;
+  --mk-line-height: 1.65;
+
+  /* Layout */
+  --mk-content-width: 44rem;
+  --mk-content-padding: 3rem;
+  --mk-sidebar-width: 15rem;
+  --mk-titlebar-height: 38px;
+  --mk-radius: 6px;
+
+  /* Light palette */
+  --mk-color-bg: #fdfdfc;
+  --mk-color-surface: #f4f4f2;
+  --mk-color-text: #1b1b19;
+  --mk-color-muted: #6d6d68;
+  --mk-color-faint: #9b9b95;
+  --mk-color-border: #e2e2de;
+  --mk-color-accent: #3b6ea5;
+  --mk-color-selection: rgb(59 110 165 / 12%);
+  --mk-color-code-bg: #f0f0ed;
+  --mk-color-danger: #a33a2f;
+
+  /* Find highlights. Themeable like everything else, and deliberately not the
+     accent colour — a match must be distinguishable from a link. */
+  --mk-color-find: #ffe89a;
+  --mk-color-find-text: #1b1b19;
+  --mk-color-find-current: #ffab3d;
+  --mk-color-find-current-text: #1b1b19;
+
+  --mk-transition: 120ms ease;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --mk-color-bg: #1a1a19;
+    --mk-color-surface: #212120;
+    --mk-color-text: #e6e6e1;
+    --mk-color-muted: #9a9a93;
+    --mk-color-faint: #6b6b65;
+    --mk-color-border: #2e2e2c;
+    --mk-color-accent: #7aa7d9;
+    --mk-color-selection: rgb(122 167 217 / 16%);
+    --mk-color-code-bg: #242423;
+    --mk-color-danger: #d98878;
+
+    /* Dimmer than the light-scheme highlights, which would glare against a dark
+       page, and dark text on both so contrast holds either way. */
+    --mk-color-find: #6b5a2a;
+    --mk-color-find-text: #f4ecd8;
+    --mk-color-find-current: #c98a2e;
+    --mk-color-find-current-text: #1a1a19;
+  }
+}

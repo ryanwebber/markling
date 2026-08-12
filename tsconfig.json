@@ -1,0 +1,30 @@
+{
+  "compilerOptions": {
+    /* ES2022 is required, not cosmetic: with `useDefineForClassFields` and an
+     * ES2020 target, class fields overwrite the accessors Lit's @property
+     * installs and reactivity silently never fires. ES2022 + standard
+     * decorators (TS 5.6+) is the combination that works. */
+    "target": "ES2022",
+    "useDefineForClassFields": true,
+    "experimentalDecorators": false,
+    "module": "ESNext",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["vite/client"],
+    "skipLibCheck": true,
+
+    /* Bundler mode */
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+
+    /* Linting */
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true
+  },
+  "include": ["src"]
+}

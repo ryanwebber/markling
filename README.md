@@ -1,0 +1,170 @@
+# markling
+
+A minimal markdown viewer. Tauri + Lit.
+
+![markling](./screenshot.png)
+
+Jump to [Testing](#testing), [Custom CSS](#custom-css), or
+[Architecture](#architecture) — those links exercise in-document anchors, and the
+image above exercises local asset loading.
+
+## Running
+
+```sh
+npm install
+npm run tauri dev        # full app
+npm run dev              # browser only, against a mock filesystem
+```
+
+`npm run dev` serves the UI with `bridge/mock.ts` standing in for Rust — useful
+for iterating on components and CSS without a Rust rebuild.
+
+## Testing
+
+```sh
+npm test                 # frontend (vitest, node environment)
+npm run test:watch
+npm run test:rust        # cargo test
+npm run check            # tsc + both suites — run this before committing
+```
+
+Tests are colocated (`src/state/tree.test.ts`, `#[cfg(test)] mod tests`), matching
+the Rust convention on both sides.
+
+**There is no browser test environment, deliberately.** The frontend suite runs in
+node because that's where the logic worth testing lives: `state/`, `bridge/`, and
+`markdown/` are pure. Components are thin — they select a slice and render it — and
+the parts of them a headless DOM *could* exercise (layout, hit-testing) are exactly
+the parts it would get wrong. If a component grows logic worth testing, extract it
+into `state/` rather than reaching for a browser.
+
+`jsdom` appears as a dev dependency but is used as a *library* by one test file:
+DOMPurify needs a `window`, and sanitization is too security-critical to leave
+uncovered.
+
+### Test doubles
+
+Everything in `src/test/` is a constructor-injected fake — no module state, so
+tests run in parallel without interference:
+
+| Fake | Purpose |
+|---|---|
+| `createFakeIpc` | In-memory filesystem. Records `watch` calls, can `failNext`, can `mutate` a file to simulate an external edit. |
+| `createFakeEvents` | Lets a test *cause* a native event at a chosen moment. |
+| `createFakeRenderer` | Records render calls without pulling in a DOM. |
+| `createHarness` | Assembles a wired session from the above. |
+
+`bridge/mock.ts` (the dev-loop fake) is a thin wrapper over `createFakeIpc`, so the
+browser dev loop and the test suite share one implementation of the Rust wire
+invariants — pruning, ordering, markdown-only — rather than drifting apart.
+
+Because `createSessionActions` takes every collaborator as a parameter, no
+production code needs modifying to be testable. Keep it that way: reach for a
+parameter before a module-level import.
+
+## Architecture
+
+Full design notes in `working/architecture.md`. The short version:
+
+**JS owns all state. Rust is a stateless service layer.** The only mutable state
+in Rust is a watcher handle, and it's a pure function of what JS last asked it to
+watch. Every input — CLI args, Finder open, drag-drop, the file dialog — funnels
+through `actions.openPaths()`, and `syncWatches()` re-derives the whole watch set
+from state rather than patching it.
+
+```
+src/
+  bridge/       the ONLY importers of @tauri-apps/api
+  state/        store, Lit controller, session actions, selectors, commands
+  markdown/     MarkdownRenderer interface + marked/DOMPurify impl
+  theme/        layered stylesheet adoption
+  components/   Lit components
+  styles/       tokens, reset, article defaults
+  test/         injectable fakes + harness
+src-tauri/src/
+  document.rs   read a file, or just its head (for previews)
+  workspace.rs  FolderScanner trait + walkdir impl
+  links.rs      resolve relative links; inside/outside a root
+  watcher.rs    debounced watching, keyed by window label
+  launch.rs     LaunchQueue + new-window creation
+  settings.rs   settings.json (preferences only)
+  stylesheet.rs custom.css + themes
+```
+
+### Things worth knowing before you change something
+
+- **`bridge/` is a hard boundary.** No component, action, or store file imports
+  `@tauri-apps/api` directly. That's what makes the mock dev loop and unit-testable
+  actions possible.
+- **`mk-content` renders into the light DOM**, and must stay a slotted child of
+  `mk-app` rather than being templated into its shadow root. Both halves are
+  required for `custom.css` to reach the article with plain selectors.
+- **Components never call `store.update`.** They call actions or emit DOM events
+  that `mk-app` translates.
+- **`navigate()` is the only way to show a document.** Sidebar, links, and
+  back/forward all funnel through it, so history and scroll behaviour can't
+  diverge by entry point. Its `reason` decides whether history records the move.
+- **Commands are declared once** in `state/app-commands.ts` and dispatched by
+  shortcuts, the toolbar, and the context menu. Adding a verb means adding an
+  entry, not wiring three surfaces.
+- **Behaviour rules live in selectors**, one per function: `sidebarVisible`,
+  `defaultDocumentFor`, `visibleRows`.
+- **Selectors that allocate are memoized.** An unmemoized `visibleRows` returns a
+  fresh array every notification, so every sidebar row re-renders — including when
+  the change was unrelated document text.
+- **Rows carry no `active` flag.** Selection is a separate scalar, so moving it
+  re-renders two rows instead of all of them.
+- **Rust state is keyed by window label** and events use `emit_to`, never `emit`.
+  A global watcher or a broadcast would make two windows interfere.
+- **Event payloads carry identity, not content.** Rust says *what* changed; JS
+  decides whether it still cares and re-fetches.
+
+
+## Custom CSS
+
+`custom.css` in the app config dir (`~/Library/Application Support/ca.ryanwebber.markling/`
+on macOS), created on first launch. Watched and hot-reloaded. It's adopted last,
+so it always wins:
+
+```css
+h1 { font-family: "Iowan Old Style", serif; }
+blockquote { border-left: 2px solid #444; }
+```
+
+Design tokens are `--mk-*` custom properties on `:root` — override
+`--mk-content-width` or `--mk-font-body` to restyle broadly.
+
+Themes are plain CSS files in `themes/` next to it, seeded with an example on
+first use. A theme is applied *before* `custom.css`, so your own tweaks always
+override the theme. Prefer overriding tokens in a theme rather than styling
+elements directly — tokens compose, element rules fight with `custom.css`.
+
+## Local images
+
+`![](./diagram.png)` works: the renderer resolves relative paths against the
+document's directory and rewrites them through Tauri's asset protocol, which is how
+the webview loads local files under a strict CSP.
+
+Two settings make that possible and **must stay in step** — the Tauri build script
+fails if only one is set:
+
+1. `src-tauri/Cargo.toml` → `tauri = { features = ["protocol-asset"] }`
+2. `src-tauri/tauri.conf.json` → `app.security.assetProtocol`
+
+The scope is `$HOME/**` with credential directories denied (`.ssh`, `.aws`,
+`.gnupg`, `.config`, `Library/Keychains`). Worth understanding the tradeoff: a
+markdown file can reference any image under your home directory, and since files
+arrive from Finder and drag-drop, that's untrusted input choosing what to load.
+Narrow it further if you only ever view notes from one folder.
+
+**Don't reach for `ADD_URI_SAFE_ATTR: ["src"]`** in the sanitizer to make an image
+URL survive. It marks the attribute as needing no URL validation at all, which lets
+`javascript:` through. The `asset:` scheme is allowed by widening
+`ALLOWED_URI_REGEXP` instead, so every other URL stays checked; there's a test
+asserting `javascript:` is still rejected.
+
+## Recommended IDE setup
+
+[VS Code](https://code.visualstudio.com/) +
+[Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) +
+[rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)

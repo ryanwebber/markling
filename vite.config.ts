@@ -1,0 +1,46 @@
+import { defineConfig } from "vite";
+
+// @ts-expect-error process is a nodejs global
+const host = process.env.TAURI_DEV_HOST;
+
+// https://vite.dev/config/
+export default defineConfig(async () => ({
+  /* Down-level `accessor` fields and standard decorators.
+   *
+   * Vite's TS transform defaults to `esnext`, which leaves `accessor` in the
+   * output — and Rollup's parser then rejects it. esbuild handles it correctly
+   * when given an explicit target, so this keeps the Lit-required
+   * `accessor` + standard-decorator combination buildable. Must stay in step with
+   * `target` in tsconfig.json. */
+  esbuild: {
+    target: "es2022",
+  },
+  build: {
+    target: "es2022",
+  },
+  optimizeDeps: {
+    esbuildOptions: { target: "es2022" },
+  },
+
+  // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
+  //
+  // 1. prevent Vite from obscuring rust errors
+  clearScreen: false,
+  // 2. tauri expects a fixed port, fail if that port is not available
+  server: {
+    port: 1420,
+    strictPort: true,
+    host: host || false,
+    hmr: host
+      ? {
+          protocol: "ws",
+          host,
+          port: 1421,
+        }
+      : undefined,
+    watch: {
+      // 3. tell Vite to ignore watching `src-tauri`
+      ignored: ["**/src-tauri/**"],
+    },
+  },
+}));

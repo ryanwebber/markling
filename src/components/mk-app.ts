@@ -1,0 +1,793 @@
+/**
+ * The app shell.
+ *
+ * The only component that knows about actions: children emit semantic DOM events
+ * (`mk-activate`, `mk-open-dialog`) and the shell translates them into action
+ * calls. That keeps every other component a pure function of its properties, and
+ * testable without a store.
+ *
+ * Each `StoreController` selects a *slice*, so document text arriving doesn't
+ * re-render the sidebar.
+ *
+ * Layout: a column of [titlebar, scroller]. The titlebar is deliberately NOT
+ * inside the scroller — being positioned inside a scroll container anchors an
+ * element to scrolling content, which is what made it slide away.
+ */
+
+import { LitElement, css, html, nothing, type TemplateResult } from "lit";
+import { customElement, state } from "lit/decorators.js";
+
+import { showContextMenu } from "../bridge/ipc.ts";
+import { arrayEquals, StoreController } from "../state/controller.ts";
+import type { PathTarget } from "../state/app-commands.ts";
+import type { CommandRegistry } from "../state/commands.ts";
+import { EMPTY_FIND, FindController, type FindState } from "../state/find.ts";
+import type { Row } from "../state/selectors.ts";
+import {
+  activeName,
+  fileCandidates,
+  anyTruncated,
+  canGoBack,
+  canGoForward,
+  isEmpty,
+  sidebarVisible,
+  visibleRows,
+} from "../state/selectors.ts";
+import type { ScrollPort, SessionActions, Session } from "../state/session.ts";
+import type { Store } from "../state/store.ts";
+import { chromeBase } from "../styles/chrome.ts";
+import type { Configurable } from "./configurable.ts";
+
+import "./mk-content.ts";
+import "./mk-empty-state.ts";
+import "./mk-find-bar.ts";
+import "./mk-theme-picker.ts";
+import type { ThemeEntry } from "./mk-theme-picker.ts";
+import "./mk-palette.ts";
+import type { PaletteItem } from "./mk-palette.ts";
+import "./mk-modal.ts";
+import "./mk-sidebar.ts";
+import "./mk-titlebar.ts";
+
+export interface AppDeps {
+  store: Store<Session>;
+  actions: SessionActions;
+  commands: CommandRegistry;
+}
+
+/**
+ * How much taller than the viewport a document must be before "back to top"
+ * appears. Roughly "a couple of screens" — deliberately approximate.
+ */
+const TO_TOP_HEIGHT_RATIO = 2;
+
+@customElement("mk-app")
+export class MkApp extends LitElement implements Configurable<AppDeps> {
+  static override styles = [
+    chromeBase,
+    css`
+      /* Owns its own display. A document-level type rule for this tag would beat
+         this (:host has single-pseudo-class specificity), so layout for this
+         element lives here and nowhere else. */
+      :host {
+        position: relative;
+        display: flex;
+        height: 100%;
+        overflow: hidden;
+        background: var(--mk-color-bg);
+      }
+
+      .frame {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-width: 0;
+        height: 100%;
+      }
+
+      .main {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+
+      /* The article is a slotted light-DOM child, not rendered in this shadow
+         root — that's what keeps document-level CSS able to reach it. */
+      ::slotted(mk-content) {
+        display: block;
+      }
+
+      .slotted[hidden] {
+        display: none;
+      }
+
+      .notice {
+        position: absolute;
+        bottom: 1rem;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 20;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        max-width: 80%;
+        padding: 0.4rem 0.75rem;
+        border: 1px solid var(--mk-color-border);
+        border-radius: 999px;
+        background: var(--mk-color-surface);
+        box-shadow: 0 4px 16px rgb(0 0 0 / 12%);
+        color: var(--mk-color-muted);
+        font-size: 0.75rem;
+      }
+
+      .notice button {
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: var(--mk-color-faint);
+        font: inherit;
+        cursor: default;
+      }
+
+      .drop-hint {
+        position: absolute;
+        inset: 0.5rem;
+        z-index: 30;
+        display: grid;
+        place-items: center;
+        border: 2px dashed var(--mk-color-accent);
+        border-radius: calc(var(--mk-radius) * 2);
+        background: color-mix(in srgb, var(--mk-color-bg) 80%, transparent);
+        color: var(--mk-color-accent);
+        font-size: 0.8125rem;
+        font-weight: 500;
+        pointer-events: none;
+      }
+
+      .panel {
+        position: fixed;
+        z-index: 40;
+        width: 15rem;
+        border: 1px solid var(--mk-color-border);
+        border-radius: var(--mk-radius);
+        background: var(--mk-color-surface);
+        box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+        overflow: hidden;
+      }
+
+      .confirm {
+        padding: 0.85rem;
+      }
+
+      .confirm p {
+        margin: 0 0 0.85rem;
+        font-size: 0.8125rem;
+        line-height: 1.5;
+        color: var(--mk-color-muted);
+      }
+
+      .confirm-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 0.5rem;
+      }
+
+      .confirm-actions button {
+        padding: 0.3rem 0.75rem;
+        border: 1px solid var(--mk-color-border);
+        border-radius: var(--mk-radius);
+        background: var(--mk-color-bg);
+        color: inherit;
+        font: inherit;
+        font-size: 0.8125rem;
+        cursor: default;
+      }
+
+      .confirm-actions button.primary {
+        border-color: var(--mk-color-accent);
+        background: var(--mk-color-accent);
+        color: white;
+      }
+
+      .to-top {
+        /* Fixed, NOT absolute inside .main. That element is the scroll container,
+           so an absolutely-positioned child anchors to the scrolling content and
+           ends up at the bottom of the whole document, well below the viewport.
+           Same trap that once hid the titlebar. */
+        position: fixed;
+        right: 1.25rem;
+        bottom: 1.25rem;
+        z-index: 15;
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        border: 1px solid var(--mk-color-border);
+        border-radius: 50%;
+        background: var(--mk-color-surface);
+        box-shadow: 0 2px 10px rgb(0 0 0 / 12%);
+        color: var(--mk-color-muted);
+        cursor: pointer;
+        /* Fades in rather than appearing abruptly — this one *is* worth animating,
+           since the button's arrival is the change being communicated. */
+        opacity: 0.55;
+        transition: opacity var(--mk-transition);
+      }
+
+      .to-top:hover {
+        opacity: 1;
+        color: var(--mk-color-text);
+      }
+
+      .to-top svg {
+        width: 15px;
+        height: 15px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+    `,
+  ];
+
+  #store!: Store<Session>;
+  #actions!: SessionActions;
+  #commands!: CommandRegistry;
+
+  #rows!: StoreController<Session, Row[]>;
+  #sidebar!: StoreController<Session, boolean>;
+  #title!: StoreController<Session, string | null>;
+  #empty!: StoreController<Session, boolean>;
+  #notice!: StoreController<Session, string | null>;
+  #truncated!: StoreController<Session, boolean>;
+  #hasRoots!: StoreController<Session, boolean>;
+  #collapsed!: StoreController<Session, boolean>;
+  #activePath!: StoreController<Session, string | null>;
+  #canBack!: StoreController<Session, boolean>;
+  #canForward!: StoreController<Session, boolean>;
+  #pendingOpen!: StoreController<Session, Session["pendingExternalOpen"]>;
+
+  @state()
+  private accessor scrolled = false;
+
+  @state()
+  private accessor dragging = false;
+
+  /** Whether the back-to-top button is showing. */
+  @state()
+  private accessor showToTop = false;
+
+  /** Whether the quick-open palette is showing. */
+  @state()
+  private accessor paletteOpen = false;
+
+  /** Whether the find bar is showing. */
+  @state()
+  private accessor findOpen = false;
+
+  @state()
+  private accessor findState: FindState = EMPTY_FIND;
+
+  /**
+   * Owns match ranges and the current-match cursor.
+   *
+   * Not in the store: highlight ranges reference live DOM nodes, which have no
+   * business in serializable session state, and find is scoped to one view of one
+   * document rather than being part of the session.
+   */
+  #find = new FindController();
+
+  /** The query, held here so it survives the bar re-rendering. */
+  #findQuery = "";
+
+  /**
+   * Theme panel position, or null when closed.
+   *
+   * The sidebar context menu is native (see `showContextMenu`), so this is the
+   * only popup we still render ourselves — justified because it shows live theme
+   * previews, which a native menu can't.
+   */
+  @state()
+  private accessor themePanel: { x: number; y: number } | null = null;
+
+  /**
+   * Injected rather than imported.
+   *
+   * The store is created in `main.ts`, not a module singleton, so a second window
+   * would just be a second `mk-app` with its own store — no refactor.
+   */
+  configure({ store, actions, commands }: AppDeps): void {
+    this.#store = store;
+    this.#actions = actions;
+    this.#commands = commands;
+
+    this.#rows = new StoreController(this, store, visibleRows, arrayEquals);
+    this.#sidebar = new StoreController(this, store, sidebarVisible);
+    this.#title = new StoreController(this, store, activeName);
+    this.#empty = new StoreController(this, store, isEmpty);
+    this.#notice = new StoreController(this, store, (s) => s.notice);
+    this.#truncated = new StoreController(this, store, anyTruncated);
+    this.#hasRoots = new StoreController(this, store, (s) => s.roots.length > 0);
+    this.#collapsed = new StoreController(this, store, (s) => s.ui.sidebarCollapsed);
+    this.#activePath = new StoreController(this, store, (s) => s.activePath);
+    this.#canBack = new StoreController(this, store, canGoBack);
+    this.#canForward = new StoreController(this, store, canGoForward);
+    this.#pendingOpen = new StoreController(
+      this,
+      store,
+      (s) => s.pendingExternalOpen,
+    );
+  }
+
+  /**
+   * The scroll container, exposed as a port so `session.ts` can read and write
+   * the position without importing anything DOM-shaped.
+   */
+  get scrollPort(): ScrollPort {
+    return {
+      get: () => this.#scroller?.scrollTop ?? 0,
+      set: (value) => {
+        const scroller = this.#scroller;
+        if (scroller) scroller.scrollTop = value;
+      },
+    };
+  }
+
+  get #scroller(): HTMLElement | null {
+    return this.renderRoot?.querySelector<HTMLElement>(".main") ?? null;
+  }
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    this.addEventListener("mk-activate", this.#onActivate as EventListener);
+    this.addEventListener("mk-context-menu", this.#onContextMenu as EventListener);
+    this.addEventListener("mk-theme-menu", this.#onThemeMenu as EventListener);
+    this.addEventListener("mk-open-dialog", this.#onOpenFile);
+    this.addEventListener("mk-open-folder", this.#onOpenFolder);
+    this.addEventListener("mk-edit-stylesheet", this.#onEditStylesheet);
+    this.addEventListener("mk-edit-document", this.#onEditDocument);
+    this.addEventListener("mk-close-root", this.#onCloseRoot as EventListener);
+    this.addEventListener("mk-toggle-sidebar", this.#onToggleSidebar);
+    this.addEventListener("mk-go-back", this.#onGoBack);
+    this.addEventListener("mk-go-forward", this.#onGoForward);
+    // Any click outside the menu dismisses it, which is what users expect and
+    // what keeps the menu from outliving its context.
+    window.addEventListener("pointerdown", this.#onWindowPointerDown, true);
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.removeEventListener("mk-activate", this.#onActivate as EventListener);
+    this.removeEventListener("mk-context-menu", this.#onContextMenu as EventListener);
+    this.removeEventListener("mk-theme-menu", this.#onThemeMenu as EventListener);
+    this.removeEventListener("mk-open-dialog", this.#onOpenFile);
+    this.removeEventListener("mk-open-folder", this.#onOpenFolder);
+    this.removeEventListener("mk-edit-stylesheet", this.#onEditStylesheet);
+    this.removeEventListener("mk-edit-document", this.#onEditDocument);
+    this.removeEventListener("mk-close-root", this.#onCloseRoot as EventListener);
+    this.removeEventListener("mk-toggle-sidebar", this.#onToggleSidebar);
+    this.removeEventListener("mk-go-back", this.#onGoBack);
+    this.removeEventListener("mk-go-forward", this.#onGoForward);
+    window.removeEventListener("pointerdown", this.#onWindowPointerDown, true);
+  }
+
+  /** Show a drop affordance. Tauri delivers the actual paths via its own event. */
+  setDragging(dragging: boolean): void {
+    this.dragging = dragging;
+  }
+
+  /** Open the quick-open palette. Called by the command of the same name. */
+  openPalette(): void {
+    this.paletteOpen = true;
+  }
+
+  /** Open the find bar, or refocus it if already open. */
+  openFind(): void {
+    if (this.findOpen) {
+      this.renderRoot.querySelector("mk-find-bar")?.focusInput();
+      return;
+    }
+    this.findOpen = true;
+  }
+
+  closeFind(): void {
+    this.findOpen = false;
+    this.#findQuery = "";
+    this.#find.clear();
+    this.findState = EMPTY_FIND;
+  }
+
+  protected override updated(): void {
+    this.#repositionThemePanel();
+    this.#refreshFindAfterRender();
+  }
+
+  /**
+   * Rebuild find highlights after the article changes.
+   *
+   * Highlight ranges reference text nodes, so navigating to another document or a
+   * hot reload leaves them pointing at nodes that no longer exist — the highlights
+   * silently vanish and the count goes stale. Keyed on path+revision so this only
+   * runs when the content actually changed.
+   */
+  #refreshFindAfterRender(): void {
+    if (!this.findOpen || this.#findQuery === "") return;
+
+    const doc = this.#store.state.documents.get(this.#store.state.activePath ?? "");
+
+    // Wait for the whole document. Searching partial content would report a count
+    // that climbs as chunks arrive, and highlight only what happened to be rendered.
+    if (doc?.status === "loaded" && !doc.complete) return;
+
+    const key = `${this.#store.state.activePath}:${
+      doc?.status === "loaded" ? doc.revision : "none"
+    }`;
+    if (key === this.#findRenderKey) return;
+    this.#findRenderKey = key;
+
+    this.findState = this.#find.search(this.#article, this.#findQuery);
+  }
+
+  #findRenderKey: string | null = null;
+
+  /** Keep the theme panel inside the viewport. */
+  #repositionThemePanel(): void {
+    const anchor = this.themePanel;
+    if (anchor === null) return;
+
+    const element = this.renderRoot.querySelector<HTMLElement>(".panel");
+    if (!element) return;
+
+    const rect = element.getBoundingClientRect();
+    const margin = 8;
+
+    // Flip rather than clamp: a panel flush against the edge looks like a
+    // rendering error, whereas opening leftward/upward reads as intentional.
+    if (rect.right > window.innerWidth - margin) {
+      element.style.left = `${Math.max(margin, anchor.x - rect.width)}px`;
+    }
+
+    if (rect.bottom > window.innerHeight - margin) {
+      element.style.top = `${Math.max(margin, anchor.y - rect.height - 4)}px`;
+    }
+  }
+
+  protected override render(): TemplateResult {
+    const sidebarShown = this.#sidebar.value;
+
+    return html`
+      ${sidebarShown
+        ? html`
+            <mk-sidebar
+              .rows=${this.#rows.value}
+              .activePath=${this.#activePath.value}
+              ?truncated=${this.#truncated.value}
+            ></mk-sidebar>
+          `
+        : nothing}
+
+      <div class="frame">
+        <mk-titlebar
+          label=${this.#title.value ?? "markling"}
+          ?scrolled=${this.scrolled}
+          .canToggleSidebar=${this.#hasRoots.value}
+          .sidebarCollapsed=${this.#collapsed.value}
+          .lightsCleared=${sidebarShown}
+          .canGoBack=${this.#canBack.value}
+          .canGoForward=${this.#canForward.value}
+          .canEdit=${this.#activePath.value !== null}
+        ></mk-titlebar>
+
+        ${this.findOpen
+          ? html`
+              <mk-find-bar
+                .state=${this.findState}
+                @mk-find-query=${this.#onFindQuery}
+                @mk-find-next=${() => (this.findState = this.#find.next())}
+                @mk-find-previous=${() => (this.findState = this.#find.previous())}
+                @mk-find-close=${() => this.closeFind()}
+              ></mk-find-bar>
+            `
+          : nothing}
+
+        <div class="main" @scroll=${this.#onScroll}>
+          ${this.#empty.value ? html`<mk-empty-state></mk-empty-state>` : nothing}
+
+          <!-- mk-content is a light-DOM child appended by main.ts.
+               A hidden attribute on the slot would NOT hide it: the attribute
+               applies to the slot element, while assigned nodes render at their
+               flattened-tree position and ignore it. The wrapper is what hides. -->
+          <div class="slotted" ?hidden=${this.#empty.value}>
+            <slot></slot>
+          </div>
+        </div>
+
+        ${this.showToTop
+          ? html`
+              <button
+                class="to-top"
+                title="Back to top"
+                aria-label="Back to top"
+                @click=${this.#scrollToTop}
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M8 12.5V4M4 7.5L8 3.5l4 4" />
+                </svg>
+              </button>
+            `
+          : nothing}
+      </div>
+
+      ${this.dragging
+        ? html`<div class="drop-hint">Drop markdown files or a folder</div>`
+        : nothing}
+
+      ${this.themePanel
+        ? html`
+            <div
+              class="panel"
+              role="dialog"
+              aria-label="Themes"
+              style="left:${this.themePanel.x}px; top:${this.themePanel.y}px"
+            >
+              <mk-theme-picker
+                .entries=${this.#themeEntries()}
+                .active=${this.#store.state.settings.theme}
+                @mk-theme-choose=${this.#onThemeChoose}
+              ></mk-theme-picker>
+            </div>
+          `
+        : nothing}
+
+      ${this.paletteOpen
+        ? html`
+            <mk-palette
+              .items=${this.#paletteItems()}
+              @mk-palette-choose=${this.#onPaletteChoose}
+              @mk-palette-close=${() => (this.paletteOpen = false)}
+            ></mk-palette>
+          `
+        : nothing}
+
+      ${this.#pendingOpen.value
+        ? html`
+            <mk-modal
+              label="Open outside this folder?"
+              showTitle
+              @mk-modal-close=${() => this.#actions.dismissExternalOpen()}
+            >
+              <div class="confirm">
+                <p>
+                  <strong>${this.#pendingOpen.value.name}</strong> is outside the
+                  folder you opened. It will open in a new window.
+                </p>
+                <div class="confirm-actions">
+                  <button @click=${() => this.#actions.dismissExternalOpen()}>
+                    Cancel
+                  </button>
+                  <button
+                    class="primary"
+                    @click=${() => void this.#actions.confirmExternalOpen()}
+                  >
+                    Open
+                  </button>
+                </div>
+              </div>
+            </mk-modal>
+          `
+        : nothing}
+
+      ${this.#notice.value
+        ? html`
+            <div class="notice" role="status">
+              <span>${this.#notice.value}</span>
+              <button
+                aria-label="Dismiss"
+                @click=${() => this.#actions.dismissNotice()}
+              >
+                ✕
+              </button>
+            </div>
+          `
+        : nothing}
+    `;
+  }
+
+  #onScroll = (event: Event): void => {
+    const target = event.target as HTMLElement;
+
+    // Drives the titlebar's hairline divider — only appears once content is
+    // actually underneath it.
+    const scrolled = target.scrollTop > 4;
+    if (scrolled !== this.scrolled) this.scrolled = scrolled;
+
+    // Show "back to top" only for documents long enough that scrolling back is a
+    // chore, and only once the user has actually left the top.
+    //
+    // `scrollHeight`/`clientHeight` are read here rather than measured precisely:
+    // this fires on every scroll event, so the check has to be two property reads
+    // and a comparison. Both are cheap (no forced layout — the scroll already
+    // happened).
+    const long = target.scrollHeight > target.clientHeight * TO_TOP_HEIGHT_RATIO;
+    const show = long && target.scrollTop > target.clientHeight;
+    if (show !== this.showToTop) this.showToTop = show;
+  };
+
+  #scrollToTop = (): void => {
+    this.renderRoot
+      .querySelector<HTMLElement>(".main")
+      ?.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  #onActivate = (
+    event: CustomEvent<{ path: string; kind: "file" | "dir"; rootPath: string }>,
+  ): void => {
+    const { path, kind, rootPath } = event.detail;
+    if (kind === "dir") {
+      this.#actions.toggleExpanded(rootPath, path);
+    } else {
+      void this.#actions.navigate(path);
+    }
+  };
+
+  #onOpenFile = (): void => {
+    void this.#actions.openViaDialog(false);
+  };
+
+  #onOpenFolder = (): void => {
+    void this.#actions.openViaDialog(true);
+  };
+
+  #onEditStylesheet = (): void => {
+    void this.#actions.editStylesheet();
+  };
+
+  #onEditDocument = (): void => {
+    void this.#actions.editActiveDocument();
+  };
+
+  #onCloseRoot = (event: CustomEvent<{ path: string }>): void => {
+    void this.#actions.closeRoot(event.detail.path);
+  };
+
+  #onToggleSidebar = (): void => {
+    this.#actions.setSidebarCollapsed(!this.#store.state.ui.sidebarCollapsed);
+  };
+
+  #onGoBack = (): void => {
+    void this.#actions.goBack();
+  };
+
+  #onGoForward = (): void => {
+    void this.#actions.goForward();
+  };
+
+  #onContextMenu = (
+    event: CustomEvent<PathTarget & { x: number; y: number }>,
+  ): void => {
+    const { x: _x, y: _y, ...target } = event.detail;
+    const commands = this.#commands.forSurface("sidebarContext", target);
+    if (commands.length === 0) return;
+
+    // Native menu, not an HTML popup: a right-click menu is an OS affordance, and
+    // a custom one can't extend past the window or match system appearance.
+    void showContextMenu(
+      commands.map((command) => ({
+        id: command.id,
+        label: command.label,
+        run: () => this.#commands.invoke(command.id, target),
+      })),
+    );
+  };
+
+  #onThemeMenu = (event: CustomEvent<{ x: number; y: number }>): void => {
+    // A panel rather than a menu: themes are visual, so each cell previews the
+    // real thing. Positioned like a menu, hence the shared flip logic.
+    this.themePanel = { x: event.detail.x, y: event.detail.y };
+  };
+
+  /** Themes plus a "Default" entry for the built-in look. */
+  #themeEntries(): ThemeEntry[] {
+    return [
+      // Null identifies no theme; the picker labels it "Default" and previews the
+      // tokens currently in effect.
+      { info: null, css: null },
+      ...this.#store.state.themes.map((info) => ({ info, css: info.previewCss })),
+    ];
+  }
+
+  #onThemeChoose = (event: CustomEvent<{ name: string | null }>): void => {
+    this.themePanel = null;
+    void this.#actions.setTheme(event.detail.name);
+  };
+
+  #onWindowPointerDown = (event: Event): void => {
+    if (this.themePanel === null) return;
+    // `composedPath` rather than `contains`: the panel lives in this shadow root,
+    // so a plain target check would dismiss on its own clicks.
+    const inside = event
+      .composedPath()
+      .some((node) => node instanceof HTMLElement && node.classList.contains("panel"));
+    if (!inside) this.themePanel = null;
+  };
+
+  #onFindQuery = (event: CustomEvent<{ query: string }>): void => {
+    this.#findQuery = event.detail.query;
+    this.findState = this.#find.search(this.#article, this.#findQuery);
+  };
+
+  /** The rendered article, which lives in mk-content's light DOM. */
+  get #article(): Element | null {
+    return this.querySelector(".mk-article");
+  }
+
+  /**
+   * Files and commands as one candidate list.
+   *
+   * Built on open rather than held in state: the palette is transient, and
+   * recomputing per open is cheaper than keeping a derived list in sync.
+   */
+  #paletteItems(): PaletteItem[] {
+    const state = this.#store.state;
+
+    const files: PaletteItem[] = fileCandidates(state).map((candidate) => ({
+      kind: "file",
+      id: candidate.path,
+      label: candidate.name,
+      detail: candidate.detail,
+      // Depth as a tiebreak, so a root-level README beats a nested one.
+      rank: candidate.depth,
+    }));
+
+    const commands: PaletteItem[] = this.#commands
+      .forSurface("palette")
+      .map((command) => ({
+        kind: "command",
+        id: command.id,
+        label: command.label,
+        detail: command.binding ? formatBinding(command.binding) : "",
+      }));
+
+    // Files first: in a folder-based viewer this is primary navigation, and
+    // commands are the secondary use.
+    return [...files, ...commands];
+  }
+
+  #onPaletteChoose = (event: CustomEvent<{ item: PaletteItem }>): void => {
+    const { item } = event.detail;
+    this.paletteOpen = false;
+
+    if (item.kind === "file") {
+      void this.#actions.navigate(item.id);
+    } else {
+      this.#commands.invoke(item.id);
+    }
+  };
+}
+
+/** `mod+shift+o` becomes `⌘⇧O` on macOS, `Ctrl+Shift+O` elsewhere. */
+function formatBinding(binding: string): string {
+  const mac = navigator.platform.toLowerCase().includes("mac");
+  const parts = binding.split("+");
+  const key = parts.pop() ?? "";
+
+  const symbols = parts.map((part) => {
+    if (part === "mod") return mac ? "⌘" : "Ctrl";
+    if (part === "shift") return mac ? "⇧" : "Shift";
+    if (part === "alt") return mac ? "⌥" : "Alt";
+    return part;
+  });
+
+  const rendered = [...symbols, key.toUpperCase()];
+  return mac ? rendered.join("") : rendered.join("+");
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "mk-app": MkApp;
+  }
+}

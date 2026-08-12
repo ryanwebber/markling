@@ -1,0 +1,275 @@
+/**
+ * Boot.
+ *
+ * Order matters, and two orderings are load-bearing:
+ *
+ *   - Listeners are registered *before* the launch queue is drained. Draining
+ *     flips Rust from "queue paths" to "emit paths", so a fast `open-requested`
+ *     arriving right after would land on nothing if we hadn't subscribed yet.
+ *   - The shell is mounted *before* any disk I/O, so the window paints
+ *     immediately instead of showing white while the stylesheet is read.
+ *
+ * This is also the only file that wires dependencies. Every module above takes
+ * what it needs as a parameter, which is what makes actions testable and makes a
+ * second window a matter of calling this twice.
+ */
+
+import type { MkApp } from "./components/mk-app.ts";
+import { create } from "./components/configurable.ts";
+import "./components/mk-app.ts";
+import "./components/mk-content.ts";
+
+import { createTauriEvents } from "./bridge/events.ts";
+import { createTauriIpc, isTauri, resolveAssetUrl } from "./bridge/ipc.ts";
+import { createMockEvents, createMockIpc } from "./bridge/mock.ts";
+import { createRustWorkspace } from "./bridge/workspace.ts";
+import { createMarkedRenderer } from "./markdown/marked-renderer.ts";
+import { elementIdForFragment } from "./markdown/slug.ts";
+import { createCommands } from "./state/app-commands.ts";
+import { createCommandRegistry, type CommandRegistry } from "./state/commands.ts";
+import {
+  createSessionActions,
+  initialSession,
+  type ScrollPort,
+  type Session,
+  type SessionActions,
+} from "./state/session.ts";
+import { createStore } from "./state/store.ts";
+import { applyTheme, applyUserStylesheet } from "./theme/stylesheet.ts";
+
+import "./styles/tokens.css";
+import "./styles/reset.css";
+import "./styles/markdown.css";
+
+async function boot(): Promise<void> {
+  // 1. State.
+  const store = createStore<Session>(initialSession());
+
+  // 2. Native layer, or fakes when running in a plain browser.
+  const tauri = isTauri();
+  const ipc = tauri ? createTauriIpc() : createMockIpc();
+  const events = tauri ? createTauriEvents() : createMockEvents();
+
+  // The shell owns the scroll container, but actions need to read and write its
+  // position — and actions must exist before the shell can be configured. An
+  // indirection breaks that cycle without making either side aware of the other's
+  // construction order.
+  let shell: MkApp | null = null;
+  const scroll: ScrollPort = {
+    get: () => shell?.scrollPort.get() ?? 0,
+    set: (value) => shell?.scrollPort.set(value),
+  };
+
+  // 3. Actions — the only mutators of the store.
+  const renderer = createMarkedRenderer({
+    // Under a strict CSP a bare file:// URL is blocked, so local images render
+    // as nothing without this conversion.
+    resolveAsset: tauri ? resolveAssetUrl : undefined,
+  });
+
+  const actions = createSessionActions({
+    store,
+    ipc,
+    workspace: createRustWorkspace(ipc),
+    renderer,
+    applyStylesheet: applyUserStylesheet,
+    applyTheme,
+    scroll,
+    openExternal: async (href) => {
+      if (tauri) {
+        const { openUrl } = await import("@tauri-apps/plugin-opener");
+        await openUrl(href);
+      } else {
+        window.open(href, "_blank", "noopener");
+      }
+    },
+    // `openWindow` is deliberately omitted until the Rust state is window-scoped:
+    // a second window today would clobber the first's watch set and both would
+    // react to each other's file events. The action reports unavailability.
+  });
+
+  // Commands are the single definition of every verb: shortcuts, toolbar, and
+  // context menu all dispatch through here.
+  const commands = createCommandRegistry({ state: () => store.state });
+  commands.register(
+    ...createCommands({
+      actions,
+      copyText: (text) => navigator.clipboard.writeText(text),
+      // Routed through the same `shell` indirection as the scroll port: commands
+      // must exist before the shell can be configured, and the shell owns the
+      // overlay.
+      openPalette: () => shell?.openPalette(),
+      openFind: () => shell?.openFind(),
+    }),
+  );
+
+  // 4. Listeners BEFORE draining the launch queue.
+  await actions.listen(events);
+
+  // 5. Mount and paint before touching the disk.
+  //
+  // `create` supplies dependencies as part of construction, so an element can't
+  // reach the DOM unconfigured — which used to render as a silent blank pane.
+  const app = create("mk-app", { store, actions, commands });
+  shell = app;
+
+  // mk-content must be a light-DOM child of mk-app rather than rendered inside
+  // its shadow root — see the comment in mk-content.ts. mk-app slots it.
+  app.appendChild(create("mk-content", { store, renderer }));
+
+  document.body.appendChild(app);
+
+  // Input handling before any I/O, so a failure below can't leave the app inert.
+  wireInput(app, actions, commands);
+
+  // 6. Stylesheet — creates custom.css from the template on first launch.
+  await actions.reloadStylesheet();
+
+  // Preferences and themes. After the stylesheet so the theme layer is already
+  // ordered beneath the user layer when a theme is applied.
+  await actions.loadPreferences();
+
+  // 7. Open whatever this window is for.
+  //
+  // A document window carries its file in the URL rather than receiving an event,
+  // because it isn't listening yet when it's created — the same race
+  // `LaunchQueue` solves for the main window. The main window drains the queue;
+  // a document window reads its parameter and never takes launch paths, so a
+  // Finder open can't be absorbed by the wrong window.
+  const requested = new URLSearchParams(window.location.search).get("path");
+  const launchPaths = requested ? [requested] : await ipc.takeLaunchPaths();
+  await actions.openPaths(launchPaths);
+}
+
+/**
+ * Route keystrokes through the command registry.
+ *
+ * The registry owns which binding maps to which verb, so this is the whole of the
+ * key handling: it only decides whether to swallow the event.
+ */
+function wireShortcuts(commands: CommandRegistry): void {
+  window.addEventListener("keydown", (event) => {
+    // A disabled or unbound key returns false and falls through to the browser
+    // rather than being silently swallowed.
+    if (commands.handleKey(event)) event.preventDefault();
+  });
+}
+
+/**
+ * Intercept clicks on rendered links.
+ *
+ * Navigating the webview away from the app is unrecoverable — there's no back
+ * button — so every link goes through `followLink`, which resolves it against the
+ * open roots and decides: navigate in place, prompt, or hand to the OS.
+ */
+function wireLinks(actions: SessionActions): void {
+  document.addEventListener("click", (event) => {
+    const anchor = (event.target as HTMLElement | null)?.closest("a");
+    if (!anchor) return;
+
+    const href = anchor.getAttribute("href");
+    if (!href) return;
+
+    // In-document anchors scroll rather than navigate.
+    //
+    // Handled explicitly rather than left to the browser: the ids in the DOM are
+    // prefixed by DOMPurify's clobbering guard, so `#a-section` doesn't match the
+    // rendered `id="user-content-a-section"` and native anchor scrolling finds
+    // nothing.
+    if (href.startsWith("#")) {
+      event.preventDefault();
+      scrollToFragment(href.slice(1));
+      return;
+    }
+
+    event.preventDefault();
+    void actions.followLink(href);
+  });
+}
+
+/** Scroll a heading into view by its href fragment. */
+function scrollToFragment(fragment: string): void {
+  if (fragment === "") return;
+
+  const target = document.getElementById(elementIdForFragment(fragment));
+  if (!target) return;
+
+  target.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+/**
+ * Drag affordance only.
+ *
+ * The dragged *paths* come from Tauri's `onDragDropEvent` (see bridge/events.ts),
+ * because the DOM's DataTransfer doesn't expose real filesystem paths. These
+ * handlers exist purely so the drop target is visible.
+ */
+function wireDragAffordance(app: MkApp): void {
+  let depth = 0;
+
+  window.addEventListener("dragenter", (event) => {
+    event.preventDefault();
+    depth += 1;
+    app.setDragging(true);
+  });
+
+  window.addEventListener("dragover", (event) => event.preventDefault());
+
+  window.addEventListener("dragleave", (event) => {
+    event.preventDefault();
+    // dragenter/leave fire per element crossed, so a counter is needed to avoid
+    // flickering the hint as the cursor moves over children.
+    depth = Math.max(0, depth - 1);
+    if (depth === 0) app.setDragging(false);
+  });
+
+  window.addEventListener("drop", (event) => {
+    event.preventDefault();
+    depth = 0;
+    app.setDragging(false);
+  });
+}
+
+/**
+ * Wire input handling before any I/O.
+ *
+ * These used to sit at the end of `boot`, after four awaits — so a single
+ * rejection anywhere earlier left the app running but inert: no link clicks, no
+ * shortcuts, no drop target, and no indication why. Registering first means input
+ * works even if loading a stylesheet or a launch path fails.
+ */
+function wireInput(
+  app: MkApp,
+  actions: SessionActions,
+  commands: CommandRegistry,
+): void {
+  wireLinks(actions);
+  wireDragAffordance(app);
+  wireShortcuts(commands);
+}
+
+/**
+ * Report a boot failure in the window rather than the console.
+ *
+ * A blank window with an error only in devtools is the worst possible outcome:
+ * the app looks broken with no clue why. This is deliberately plain DOM — it must
+ * work even if the component layer is what failed.
+ */
+function reportBootFailure(error: unknown): void {
+  console.error("[markling] boot failed:", error);
+
+  const message = error instanceof Error ? error.message : String(error);
+  const banner = document.createElement("div");
+  banner.setAttribute("role", "alert");
+  banner.style.cssText = `
+    position: fixed; inset: auto 1rem 1rem 1rem; z-index: 999;
+    padding: 0.75rem 1rem; border-radius: 8px;
+    background: #a33a2f; color: white;
+    font: 13px/1.5 -apple-system, system-ui, sans-serif;
+  `;
+  banner.textContent = `markling failed to start: ${message}`;
+  document.body.appendChild(banner);
+}
+
+void boot().catch(reportBootFailure);
+

@@ -1,0 +1,1166 @@
+import { describe, expect, test } from "vitest";
+
+import { canGoBack, canGoForward } from "./selectors.ts";
+import { createHarness, SAMPLE_FILES } from "../test/harness.ts";
+
+describe("openPaths", () => {
+  test("opens a single file and makes it active", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w/notes.md"]);
+
+    expect(h.state().roots).toHaveLength(1);
+    expect(h.state().activePath).toBe("/w/notes.md");
+    expect(h.state().documents.get("/w/notes.md")).toMatchObject({
+      status: "loaded",
+      text: "# Notes",
+    });
+  });
+
+  test("opens a folder as a tree root with index.md selected", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    const root = h.state().roots[0];
+    expect(root.kind).toBe("folder");
+    expect(h.state().activePath).toBe("/w/index.md");
+  });
+
+  test("a folder root starts expanded", async () => {
+    // Opening a folder you then have to click open is a pointless step.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    const root = h.state().roots[0];
+    if (root.kind !== "folder") throw new Error("expected a folder root");
+    expect(root.expanded.has("/w")).toBe(true);
+  });
+
+  test("excludes non-markdown files from the tree", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    const root = h.state().roots[0];
+    if (root.kind !== "folder") throw new Error("expected a folder root");
+    expect(JSON.stringify(root.tree)).not.toContain("logo.png");
+  });
+
+  test("reports skipped paths rather than dropping them silently", async () => {
+    // A dragged PDF vanishing looks like a bug in the drop handler.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w/assets/logo.png"]);
+
+    expect(h.state().roots).toHaveLength(0);
+    expect(h.state().notice).toMatch(/skipped 1 item/i);
+  });
+
+  test("reports missing paths", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w/ghost.md"]);
+
+    expect(h.state().roots).toHaveLength(0);
+    expect(h.state().notice).toMatch(/skipped/i);
+  });
+
+  test("does not duplicate an already-open file root", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w/notes.md"]);
+    await h.actions.openPaths(["/w/notes.md"]);
+
+    expect(h.state().roots).toHaveLength(1);
+  });
+
+  test("re-opening a folder refreshes it in place, preserving expansion", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    h.actions.toggleExpanded("/w", "/w/guide");
+
+    await h.actions.openPaths(["/w"]);
+
+    expect(h.state().roots).toHaveLength(1);
+    const root = h.state().roots[0];
+    if (root.kind !== "folder") throw new Error("expected a folder root");
+    expect(root.expanded.has("/w/guide")).toBe(true);
+  });
+
+  test("opening a second file does not steal focus from what you're reading", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w/notes.md"]);
+    await h.actions.openPaths(["/w/index.md"]);
+
+    expect(h.state().roots).toHaveLength(2);
+    expect(h.state().activePath).toBe("/w/notes.md");
+  });
+
+  test("opens several paths in one call", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w/notes.md", "/w/index.md"]);
+
+    expect(h.state().roots.map((r) => r.path)).toEqual([
+      "/w/notes.md",
+      "/w/index.md",
+    ]);
+  });
+
+  test("an empty path list is a no-op", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths([]);
+
+    expect(h.state().roots).toHaveLength(0);
+    expect(h.ipc.calls.watches).toHaveLength(0);
+  });
+});
+
+describe("watch synchronization", () => {
+  test("the watch set is derived from state, not patched", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    const watch = h.ipc.lastWatch();
+    expect(watch?.folders).toEqual(["/w"]);
+    // The active document is watched even though it sits inside a watched folder:
+    // a union is simpler to reason about than a subtraction.
+    expect(watch?.files).toContain("/w/index.md");
+  });
+
+  test("closing a root removes it from the watch set", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    await h.actions.closeRoot("/w");
+
+    expect(h.ipc.lastWatch()).toEqual({ files: [], folders: [] });
+  });
+
+  test("a failed watch degrades gracefully instead of breaking the session", async () => {
+    // Losing live reload should not lose the document.
+    const h = createHarness({ files: SAMPLE_FILES });
+    h.ipc.failNext("watches", { kind: "watch", message: "too many open files" });
+
+    await h.actions.openPaths(["/w/notes.md"]);
+
+    expect(h.state().activePath).toBe("/w/notes.md");
+  });
+});
+
+describe("setActive", () => {
+  test("caches documents, so revisiting does not re-read", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    // Both are now cached: index.md by the folder open, notes.md by this call.
+    await h.actions.setActive("/w/notes.md");
+
+    const readsBefore = h.ipc.calls.readDocuments.length;
+    await h.actions.setActive("/w/index.md");
+    await h.actions.setActive("/w/notes.md");
+
+    // Revisiting two cached documents costs no reads at all.
+    expect(h.ipc.calls.readDocuments.length).toBe(readsBefore);
+  });
+
+  test("reads a document the first time it becomes active", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    const readsBefore = h.ipc.calls.readDocuments.length;
+    await h.actions.setActive("/w/guide/getting-started.md");
+
+    expect(h.ipc.calls.readDocuments.length).toBe(readsBefore + 1);
+  });
+
+  test("expands ancestors so the newly active file is visible", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    await h.actions.setActive("/w/guide/advanced/theming.md");
+
+    const root = h.state().roots[0];
+    if (root.kind !== "folder") throw new Error("expected a folder root");
+    expect(root.expanded.has("/w/guide")).toBe(true);
+    expect(root.expanded.has("/w/guide/advanced")).toBe(true);
+  });
+
+  test("records an error state for an unreadable file", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    h.ipc.failNext("readDocument", {
+      kind: "permissionDenied",
+      message: "denied",
+    });
+
+    await h.actions.setActive("/w/notes.md");
+
+    expect(h.state().documents.get("/w/notes.md")).toMatchObject({
+      status: "error",
+      error: { kind: "permissionDenied" },
+    });
+  });
+});
+
+describe("navigation and history", () => {
+  test("navigating pushes a history entry", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    expect(h.state().history.entries.map((e) => e.path)).toEqual(["/w/index.md"]);
+  });
+
+  test("a fresh session cannot go back or forward", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    expect(canGoBack(h.state())).toBe(false);
+    expect(canGoForward(h.state())).toBe(false);
+  });
+
+  test("goBack returns to the previous document", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    await h.actions.setActive("/w/notes.md");
+
+    await h.actions.goBack();
+
+    expect(h.state().activePath).toBe("/w/index.md");
+    expect(canGoForward(h.state())).toBe(true);
+  });
+
+  test("goForward returns to where you were", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    await h.actions.setActive("/w/notes.md");
+    await h.actions.goBack();
+
+    await h.actions.goForward();
+
+    expect(h.state().activePath).toBe("/w/notes.md");
+  });
+
+  test("goBack at the start is a no-op", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    await h.actions.goBack();
+
+    expect(h.state().activePath).toBe("/w/index.md");
+  });
+
+  test("a reload does not push history", async () => {
+    // Otherwise saving a file in your editor would stack history entries, and
+    // back would appear broken.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w/notes.md"]);
+    const before = h.state().history.entries.length;
+
+    await h.actions.reloadDocument("/w/notes.md");
+
+    expect(h.state().history.entries).toHaveLength(before);
+  });
+
+  test("re-navigating to the current document does not stack entries", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w/notes.md"]);
+
+    await h.actions.setActive("/w/notes.md");
+
+    expect(h.state().history.entries).toHaveLength(1);
+  });
+
+  test("navigating truncates the forward branch", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    await h.actions.setActive("/w/notes.md");
+    await h.actions.goBack();
+
+    await h.actions.setActive("/w/guide/getting-started.md");
+
+    expect(canGoForward(h.state())).toBe(false);
+    expect(h.state().history.entries.map((e) => e.path)).toEqual([
+      "/w/index.md",
+      "/w/guide/getting-started.md",
+    ]);
+  });
+
+  test("closing a root prunes its history entries", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    await h.actions.setActive("/w/notes.md");
+
+    await h.actions.closeRoot("/w");
+
+    expect(h.state().history.entries).toHaveLength(0);
+  });
+});
+
+describe("scroll position", () => {
+  test("scrolls to the top immediately, before content arrives", async () => {
+    // The outgoing document is replaced by a skeleton the moment navigation starts,
+    // so there's nothing the user is still reading to yank — and resetting early
+    // means the first chunk paints at the top rather than appearing mid-scroll and
+    // jumping once it lands.
+    const h = createHarness({ files: SAMPLE_FILES, renderChunks: 3 });
+    await h.actions.openPaths(["/w"]);
+    h.scroll.scrollTo(400);
+
+    const pending = h.actions.navigate("/w/notes.md");
+
+    expect(h.scroll.get()).toBe(0);
+    await pending;
+    expect(h.scroll.get()).toBe(0);
+  });
+
+  test("switching documents scrolls to the top", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    h.scroll.scrollTo(500);
+
+    await h.actions.setActive("/w/notes.md");
+
+    expect(h.scroll.get()).toBe(0);
+  });
+
+  test("a reload keeps your place", async () => {
+    // Losing your position because you saved the file in another editor would be
+    // worse than the hot reload is useful.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w/notes.md"]);
+    h.scroll.scrollTo(500);
+
+    await h.actions.reloadDocument("/w/notes.md");
+
+    expect(h.scroll.get()).toBe(500);
+  });
+
+  test("going back restores where you left the earlier document", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    h.scroll.scrollTo(320);
+    await h.actions.setActive("/w/notes.md");
+
+    await h.actions.goBack();
+
+    expect(h.scroll.get()).toBe(320);
+  });
+
+  test("going forward restores the position captured on the way out", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    await h.actions.setActive("/w/notes.md");
+    h.scroll.scrollTo(410);
+    await h.actions.goBack();
+
+    await h.actions.goForward();
+
+    expect(h.scroll.get()).toBe(410);
+  });
+
+  test("positions survive a multi-step walk backwards", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    h.scroll.scrollTo(100);
+    await h.actions.setActive("/w/notes.md");
+    h.scroll.scrollTo(200);
+    await h.actions.setActive("/w/guide/getting-started.md");
+
+    await h.actions.goBack();
+    expect(h.scroll.get()).toBe(200);
+
+    await h.actions.goBack();
+    expect(h.scroll.get()).toBe(100);
+  });
+});
+
+describe("followLink", () => {
+  test("navigates to a link inside the open root", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    await h.actions.followLink("notes.md");
+
+    expect(h.state().activePath).toBe("/w/notes.md");
+  });
+
+  test("resolves against the containing directory, not the root", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    await h.actions.setActive("/w/guide/getting-started.md");
+
+    await h.actions.followLink("advanced/theming.md");
+
+    expect(h.state().activePath).toBe("/w/guide/advanced/theming.md");
+  });
+
+  test("follows a parent traversal that stays inside", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    await h.actions.setActive("/w/guide/getting-started.md");
+
+    await h.actions.followLink("../notes.md");
+
+    expect(h.state().activePath).toBe("/w/notes.md");
+  });
+
+  test("a link ignores its fragment when resolving", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    await h.actions.followLink("notes.md#section");
+
+    expect(h.state().activePath).toBe("/w/notes.md");
+  });
+
+  test("following a link pushes history", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    await h.actions.followLink("notes.md");
+
+    expect(canGoBack(h.state())).toBe(true);
+  });
+
+  test("a link outside the root prompts instead of opening", async () => {
+    // The user decides whether a link may pull in a file from outside the folder
+    // they opened.
+    const h = createHarness({
+      files: { ...SAMPLE_FILES, "/elsewhere/secret.md": "# Secret" },
+    });
+    await h.actions.openPaths(["/w"]);
+
+    await h.actions.followLink("../elsewhere/secret.md");
+
+    expect(h.state().pendingExternalOpen).toEqual({
+      path: "/elsewhere/secret.md",
+      name: "secret.md",
+    });
+    expect(h.state().activePath).toBe("/w/index.md");
+  });
+
+  test("confirming an outside link opens a new window", async () => {
+    const h = createHarness({
+      files: { ...SAMPLE_FILES, "/elsewhere/secret.md": "# Secret" },
+    });
+    await h.actions.openPaths(["/w"]);
+    await h.actions.followLink("../elsewhere/secret.md");
+
+    await h.actions.confirmExternalOpen();
+
+    expect(h.ipc.calls.newWindows).toEqual(["/elsewhere/secret.md"]);
+    expect(h.state().pendingExternalOpen).toBeNull();
+  });
+
+  test("confirming does not add the file to this window", async () => {
+    // Single-file new window, per the design — it must not also become a root
+    // here, which would blur the scope the user opened.
+    const h = createHarness({
+      files: { ...SAMPLE_FILES, "/elsewhere/secret.md": "# Secret" },
+    });
+    await h.actions.openPaths(["/w"]);
+    await h.actions.followLink("../elsewhere/secret.md");
+
+    await h.actions.confirmExternalOpen();
+
+    expect(h.state().roots.map((r) => r.path)).toEqual(["/w"]);
+  });
+
+  test("dismissing an outside link clears the prompt", async () => {
+    const h = createHarness({
+      files: { ...SAMPLE_FILES, "/elsewhere/secret.md": "# Secret" },
+    });
+    await h.actions.openPaths(["/w"]);
+    await h.actions.followLink("../elsewhere/secret.md");
+
+    h.actions.dismissExternalOpen();
+
+    expect(h.state().pendingExternalOpen).toBeNull();
+  });
+
+  test("a missing link reports which path it looked for", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    await h.actions.followLink("ghost.md");
+
+    expect(h.state().notice).toContain("/w/ghost.md");
+    expect(h.state().activePath).toBe("/w/index.md");
+  });
+
+  test("a link to a non-markdown file is reported, not opened", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    await h.actions.followLink("assets/logo.png");
+
+    expect(h.state().notice).toMatch(/can't open/i);
+  });
+
+  test("an external link goes to the platform handler", async () => {
+    const opened: string[] = [];
+    const h = createHarness({
+      files: SAMPLE_FILES,
+      openExternal: async (href) => void opened.push(href),
+    });
+    await h.actions.openPaths(["/w"]);
+
+    await h.actions.followLink("https://tauri.app");
+
+    expect(opened).toEqual(["https://tauri.app"]);
+    expect(h.state().activePath).toBe("/w/index.md");
+  });
+
+  test("following a link with nothing open is a no-op", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+
+    await h.actions.followLink("notes.md");
+
+    expect(h.state().activePath).toBeNull();
+  });
+
+  test("confirming with no pending open is a no-op", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.confirmExternalOpen();
+    expect(h.state().notice).toBeNull();
+  });
+
+  test("a failed window open is reported, not silently dropped", async () => {
+    // The user clicked and confirmed; nothing happening with no explanation is
+    // the worst outcome.
+    const h = createHarness({
+      files: { ...SAMPLE_FILES, "/elsewhere/secret.md": "# Secret" },
+    });
+    await h.actions.openPaths(["/w"]);
+    await h.actions.followLink("../elsewhere/secret.md");
+    h.ipc.failNext("newWindows", { kind: "io", message: "window limit reached" });
+
+    await h.actions.confirmExternalOpen();
+
+    expect(h.state().notice).toContain("window limit reached");
+  });
+});
+
+describe("preferences and themes", () => {
+  const THEMES = {
+    "sepia.css": ":root { --mk-color-bg: #f4ecd8 }",
+    "nord-dark.css": ":root { --mk-color-bg: #2e3440 }",
+  };
+
+  test("loads settings and themes together", async () => {
+    const h = createHarness({ themes: THEMES, settings: { theme: "sepia.css" } });
+
+    await h.actions.loadPreferences();
+
+    expect(h.state().settings.theme).toBe("sepia.css");
+    expect(h.state().themes.map((t) => t.name)).toEqual([
+      "nord-dark.css",
+      "sepia.css",
+    ]);
+  });
+
+  test("applies the stored theme on load", async () => {
+    const h = createHarness({ themes: THEMES, settings: { theme: "sepia.css" } });
+
+    await h.actions.loadPreferences();
+
+    expect(h.appliedTheme.at(-1)).toContain("#f4ecd8");
+  });
+
+  test("drops a stored theme that no longer exists", async () => {
+    // A theme deleted by hand must not leave the app pointing at a missing file.
+    const h = createHarness({ themes: THEMES, settings: { theme: "gone.css" } });
+
+    await h.actions.loadPreferences();
+
+    expect(h.state().settings.theme).toBeNull();
+  });
+
+  test("themes are labelled from their filenames", async () => {
+    const h = createHarness({ themes: THEMES });
+    await h.actions.loadPreferences();
+
+    expect(h.state().themes.map((t) => t.label)).toEqual(["Nord dark", "Sepia"]);
+  });
+
+  test("setTheme applies and persists the choice", async () => {
+    const h = createHarness({ themes: THEMES });
+    await h.actions.loadPreferences();
+
+    await h.actions.setTheme("nord-dark.css");
+
+    expect(h.appliedTheme.at(-1)).toContain("#2e3440");
+    expect(h.ipc.calls.settingsWrites.at(-1)).toMatchObject({
+      theme: "nord-dark.css",
+    });
+  });
+
+  test("setTheme(null) clears the theme layer", async () => {
+    const h = createHarness({ themes: THEMES, settings: { theme: "sepia.css" } });
+    await h.actions.loadPreferences();
+
+    await h.actions.setTheme(null);
+
+    expect(h.appliedTheme.at(-1)).toBe("");
+    expect(h.state().settings.theme).toBeNull();
+  });
+
+  test("setTheme ignores an unknown theme", async () => {
+    const h = createHarness({ themes: THEMES });
+    await h.actions.loadPreferences();
+
+    await h.actions.setTheme("nope.css");
+
+    expect(h.state().settings.theme).toBeNull();
+    expect(h.ipc.calls.settingsWrites).toHaveLength(0);
+  });
+
+  test("a failed persist still leaves the theme applied", async () => {
+    // The user picked it and can see it; reverting the visible state because a
+    // write failed would be worse than the write failing.
+    const h = createHarness({ themes: THEMES });
+    await h.actions.loadPreferences();
+    h.ipc.failNext("settingsWrites", { kind: "io", message: "disk full" });
+
+    await h.actions.setTheme("sepia.css");
+
+    expect(h.state().settings.theme).toBe("sepia.css");
+    expect(h.state().notice).toContain("disk full");
+  });
+
+  test("the active theme file is watched, so editing it hot-reloads", async () => {
+    const h = createHarness({ files: SAMPLE_FILES, themes: THEMES });
+    await h.actions.loadPreferences();
+    await h.actions.openPaths(["/w"]);
+
+    await h.actions.setTheme("sepia.css");
+
+    expect(h.ipc.lastWatch()?.files).toContain("/config/themes/sepia.css");
+  });
+
+  test("a change to the theme file reloads the theme, not a document", async () => {
+    const h = createHarness({ files: SAMPLE_FILES, themes: THEMES });
+    await h.actions.loadPreferences();
+    await h.actions.setTheme("sepia.css");
+    const readsBefore = h.ipc.calls.readDocuments.length;
+
+    await h.actions.reloadDocument("/config/themes/sepia.css");
+
+    expect(h.appliedTheme.at(-1)).toContain("#f4ecd8");
+    expect(h.ipc.calls.readDocuments.length).toBe(readsBefore);
+  });
+
+  test("missing settings fall back to defaults rather than failing", async () => {
+    const h = createHarness();
+    await h.actions.loadPreferences();
+
+    expect(h.state().settings).toEqual({ theme: null, editorCommand: null });
+  });
+});
+
+describe("navigation responsiveness", () => {
+  test("selection is visible before the document finishes loading", async () => {
+    // The bug this covers: `navigate` awaited the file read before returning, so
+    // the sidebar highlight waited behind a read + parse + sanitize. Selection and
+    // the loading marker must land in one update, synchronously.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    const pending = h.actions.navigate("/w/notes.md");
+
+    expect(h.state().activePath).toBe("/w/notes.md");
+    expect(h.state().documents.get("/w/notes.md")).toEqual({ status: "loading" });
+
+    await pending;
+    expect(h.state().documents.get("/w/notes.md")).toMatchObject({
+      status: "loaded",
+    });
+  });
+
+  test("a cached document re-enters loading so the placeholder shows", async () => {
+    // Deliberate, and a reversal of earlier behaviour. Skipping the loading state for
+    // a cached document meant `mk-content` went from old content to new in one
+    // synchronous step, so the sidebar highlight and the content insertion landed in
+    // the same paint — nothing appeared until parsing and inserting the HTML had
+    // finished, which is 13–180ms of work with no file read involved.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    await h.actions.setActive("/w/notes.md");
+    await h.actions.setActive("/w/index.md");
+
+    const pending = h.actions.navigate("/w/notes.md");
+
+    expect(h.state().documents.get("/w/notes.md")).toEqual({ status: "loading" });
+
+    await pending;
+    expect(h.state().documents.get("/w/notes.md")).toMatchObject({
+      status: "loaded",
+      complete: true,
+    });
+  });
+
+  test("restores cached content without re-reading", async () => {
+    // The loading state is for the placeholder, not a signal to re-read: the cached
+    // HTML is reused, so revisiting still costs no I/O.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    await h.actions.setActive("/w/notes.md");
+    await h.actions.setActive("/w/index.md");
+
+    const readsBefore = h.ipc.calls.readDocuments.length;
+    await h.actions.navigate("/w/notes.md");
+
+    expect(h.ipc.calls.readDocuments.length).toBe(readsBefore);
+    expect(h.state().documents.get("/w/notes.md")).toMatchObject({
+      status: "loaded",
+      text: "# Notes",
+    });
+  });
+
+  test("a reload preserves the revision so the article is replaced", async () => {
+    // `navigate` marks the path loading before `loadDocument` runs, which discards
+    // the entry the revision used to be read from. Threading it through keeps a
+    // hot reload from resetting to 0 and silently defeating mk-content's keying.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w/notes.md"]);
+
+    await h.actions.reloadDocument("/w/notes.md");
+    await h.actions.reloadDocument("/w/notes.md");
+
+    expect(h.state().documents.get("/w/notes.md")).toMatchObject({ revision: 2 });
+  });
+});
+
+describe("resilience", () => {
+  test("a failed path classification is reported, not thrown", async () => {
+    // This ran during boot, uncaught — so one rejection aborted the rest of
+    // startup and left the app inert with no links, shortcuts, or drop target.
+    const h = createHarness({ files: SAMPLE_FILES });
+    h.ipc.failNext("readFolder", { kind: "io", message: "volume unmounted" });
+
+    await expect(h.actions.openPaths(["/w"])).resolves.toBeUndefined();
+  });
+
+  test("a classification failure surfaces a notice", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    h.ipc.failNext("classifyPaths", { kind: "io", message: "volume unmounted" });
+
+    await h.actions.openPaths(["/w"]);
+
+    expect(h.state().notice).toContain("volume unmounted");
+  });
+});
+
+describe("editActiveDocument", () => {
+  test("hands the active document to the editor", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w/notes.md"]);
+
+    await h.actions.editActiveDocument();
+
+    expect(h.ipc.calls.editedDocuments).toEqual(["/w/notes.md"]);
+  });
+
+  test("is a no-op with nothing open", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+
+    await h.actions.editActiveDocument();
+
+    expect(h.ipc.calls.editedDocuments).toHaveLength(0);
+  });
+
+  test("reports a launch failure", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w/notes.md"]);
+    h.ipc.failNext("editedDocuments", { kind: "io", message: "no such editor" });
+
+    await h.actions.editActiveDocument();
+
+    expect(h.state().notice).toContain("no such editor");
+  });
+});
+
+describe("perceived responsiveness", () => {
+  test("commits the selection before reading the document", async () => {
+    // The bug this covers: state was committed immediately, but microtasks —
+    // including Lit's update cycle — all drain before the browser paints, so the
+    // sidebar highlight and skeleton were written to the DOM and then hidden behind
+    // ~50ms of blocking work. `navigate` now waits for a paint before loading.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    const readsBefore = h.ipc.calls.readDocuments.length;
+    const pending = h.actions.navigate("/w/notes.md");
+
+    // Synchronously after navigating: selection is set, and nothing has been read.
+    expect(h.state().activePath).toBe("/w/notes.md");
+    expect(h.ipc.calls.readDocuments.length).toBe(readsBefore);
+
+    await pending;
+    expect(h.ipc.calls.readDocuments.length).toBe(readsBefore + 1);
+  });
+
+  test("marks the document loading before reading it", async () => {
+    // What the skeleton renders from. Must be visible in the same update as the
+    // selection, or the pane stays blank while the read runs.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    const pending = h.actions.navigate("/w/notes.md");
+
+    expect(h.state().documents.get("/w/notes.md")).toEqual({ status: "loading" });
+    await pending;
+  });
+
+  test("waits for a paint even when the document is cached", async () => {
+    // Deliberate: a cached document still costs a parse and a DOM insertion, so the
+    // placeholder needs a frame to appear. Skipping the wait was why revisiting a file
+    // blocked the UI.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    await h.actions.setActive("/w/notes.md");
+    await h.actions.setActive("/w/index.md");
+
+    let settled = false;
+    void h.actions.navigate("/w/notes.md").then(() => (settled = true));
+
+    // A few microtask turns are not enough — the yield is a macrotask or a frame.
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(settled).toBe(false);
+    expect(h.state().documents.get("/w/notes.md")).toEqual({ status: "loading" });
+  });
+});
+
+describe("progressive rendering", () => {
+  test("marks a single-chunk document complete", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w/notes.md"]);
+
+    expect(h.state().documents.get("/w/notes.md")).toMatchObject({
+      status: "loaded",
+      complete: true,
+    });
+  });
+
+  test("reports incomplete while chunks are still arriving", async () => {
+    // The whole point: content is usable before it's finished, so consumers that
+    // need the *whole* document (find, outline) must be able to tell.
+    const h = createHarness({ files: SAMPLE_FILES, renderChunks: 3 });
+
+    const states: boolean[] = [];
+    h.store.subscribe((s) => {
+      const doc = s.documents.get("/w/notes.md");
+      if (doc?.status === "loaded") states.push(doc.complete);
+    });
+
+    await h.actions.openPaths(["/w/notes.md"]);
+    await h.flush();
+
+    // Ends complete, whatever intermediate states were observed.
+    expect(states.at(-1)).toBe(true);
+  });
+
+  test("accumulates html across chunks", async () => {
+    const h = createHarness({ files: SAMPLE_FILES, renderChunks: 3 });
+    await h.actions.openPaths(["/w/notes.md"]);
+
+    const doc = h.state().documents.get("/w/notes.md");
+    if (doc?.status !== "loaded") throw new Error("expected loaded");
+
+    // Three chunks, each wrapped by the fake, so the accumulation is observable as
+    // three fragments rather than one.
+    expect(doc.html.match(/<p>/g)).toHaveLength(3);
+    expect(doc.complete).toBe(true);
+  });
+
+  test("falls back to whole-document render when unsupported", async () => {
+    // A renderer needn't implement both paths.
+    const h = createHarness({ files: SAMPLE_FILES, progressiveRender: false });
+    await h.actions.openPaths(["/w/notes.md"]);
+
+    expect(h.state().documents.get("/w/notes.md")).toMatchObject({
+      status: "loaded",
+      complete: true,
+    });
+    expect(h.renderer.progressiveCalls).toHaveLength(0);
+  });
+
+  test("switching documents mid-render does not interleave content", async () => {
+    // Progressive rendering spans many event-loop turns, so without cancellation two
+    // renders would append into the same cache entry and mix two documents.
+    const h = createHarness({ files: SAMPLE_FILES, renderChunks: 4 });
+    await h.actions.openPaths(["/w"]);
+
+    // Start one render and immediately switch, without awaiting the first.
+    const first = h.actions.navigate("/w/notes.md");
+    const second = h.actions.navigate("/w/index.md");
+    await Promise.all([first, second]);
+    await h.flush();
+
+    const notes = h.state().documents.get("/w/notes.md");
+    const index = h.state().documents.get("/w/index.md");
+
+    // Neither document may contain the other's text.
+    if (notes?.status === "loaded") expect(notes.html).not.toContain("# Index");
+    if (index?.status === "loaded") expect(index.html).not.toContain("# Notes");
+  });
+
+  test("a reload restarts rather than appending to the previous render", async () => {
+    const h = createHarness({ files: SAMPLE_FILES, renderChunks: 2 });
+    await h.actions.openPaths(["/w/notes.md"]);
+
+    h.ipc.mutate("/w/notes.md", "# Replaced");
+    await h.actions.reloadDocument("/w/notes.md");
+
+    const doc = h.state().documents.get("/w/notes.md");
+    if (doc?.status !== "loaded") throw new Error("expected loaded");
+
+    // Text is what matters; the fake wraps each chunk so tags interrupt the string.
+    // Stripping them checks the accumulation restarted rather than concatenating the
+    // old content with the new.
+    const text = doc.html.replace(/<[^>]*>/g, "");
+    expect(text).toBe("# Replaced");
+    expect(text).not.toContain("Notes");
+  });
+
+  test("a reload still bumps the revision", async () => {
+    // mk-content keys the article shell on revision, so this is what makes a reload
+    // replace content rather than append to it.
+    const h = createHarness({ files: SAMPLE_FILES, renderChunks: 2 });
+    await h.actions.openPaths(["/w/notes.md"]);
+
+    await h.actions.reloadDocument("/w/notes.md");
+
+    expect(h.state().documents.get("/w/notes.md")).toMatchObject({ revision: 1 });
+  });
+});
+
+describe("toggleExpanded", () => {
+  test("toggles a directory both ways", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    h.actions.toggleExpanded("/w", "/w/guide");
+    let root = h.state().roots[0];
+    if (root.kind !== "folder") throw new Error("expected a folder root");
+    expect(root.expanded.has("/w/guide")).toBe(true);
+
+    h.actions.toggleExpanded("/w", "/w/guide");
+    root = h.state().roots[0];
+    if (root.kind !== "folder") throw new Error("expected a folder root");
+    expect(root.expanded.has("/w/guide")).toBe(false);
+  });
+
+  test("collapsing the root itself is possible", async () => {
+    // The root's own path lives in the same set, so it uses the same mechanism.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    h.actions.toggleExpanded("/w", "/w");
+
+    const root = h.state().roots[0];
+    if (root.kind !== "folder") throw new Error("expected a folder root");
+    expect(root.expanded.has("/w")).toBe(false);
+  });
+});
+
+describe("closeRoot", () => {
+  test("removes the root and clears the active path", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w/notes.md"]);
+    await h.actions.closeRoot("/w/notes.md");
+
+    expect(h.state().roots).toHaveLength(0);
+    expect(h.state().activePath).toBeNull();
+  });
+
+  test("evicts documents no surviving root can reach", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    await h.actions.setActive("/w/guide/getting-started.md");
+
+    await h.actions.closeRoot("/w");
+
+    expect(h.state().documents.size).toBe(0);
+  });
+
+  test("keeps a document still reachable through another root", async () => {
+    // The reason eviction is reachability-based rather than "drop everything
+    // under this root".
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    await h.actions.openPaths(["/w/guide"]);
+    await h.actions.setActive("/w/guide/getting-started.md");
+
+    await h.actions.closeRoot("/w");
+
+    expect(h.state().documents.has("/w/guide/getting-started.md")).toBe(true);
+  });
+
+  test("falls back to another document rather than showing an empty pane", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w/notes.md", "/w/index.md"]);
+    await h.actions.closeRoot("/w/notes.md");
+
+    expect(h.state().activePath).toBe("/w/index.md");
+  });
+});
+
+describe("native events", () => {
+  test("a document-changed event reloads a held document", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.listen(h.events);
+    await h.actions.openPaths(["/w/notes.md"]);
+
+    h.ipc.mutate("/w/notes.md", "# Edited externally");
+    h.events.emit.onDocumentChanged("/w/notes.md");
+    await h.flush();
+
+    expect(h.state().documents.get("/w/notes.md")).toMatchObject({
+      text: "# Edited externally",
+    });
+  });
+
+  test("reload bumps the revision, so the view can replace rather than diff", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w/notes.md"]);
+
+    await h.actions.reloadDocument("/w/notes.md");
+
+    expect(h.state().documents.get("/w/notes.md")).toMatchObject({ revision: 1 });
+  });
+
+  test("ignores events for documents we are not holding", async () => {
+    // The watcher is coarser than the document cache by design, so a stale event
+    // about a closed file must be a harmless no-op.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.listen(h.events);
+    await h.actions.openPaths(["/w/notes.md"]);
+    const before = h.ipc.calls.readDocuments.length;
+
+    h.events.emit.onDocumentChanged("/w/index.md");
+    await h.flush();
+
+    expect(h.ipc.calls.readDocuments.length).toBe(before);
+  });
+
+  test("a removed document becomes an error state, not a crash", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.listen(h.events);
+    await h.actions.openPaths(["/w/notes.md"]);
+
+    h.events.emit.onDocumentRemoved("/w/notes.md");
+    await h.flush();
+
+    expect(h.state().documents.get("/w/notes.md")).toMatchObject({
+      status: "error",
+      error: { kind: "notFound" },
+    });
+  });
+
+  test("a folder-changed event re-scans and picks up a new file", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.listen(h.events);
+    await h.actions.openPaths(["/w"]);
+
+    h.ipc.mutate("/w/fresh.md", "# Fresh");
+    h.events.emit.onFolderChanged("/w");
+    await h.flush();
+
+    const root = h.state().roots[0];
+    if (root.kind !== "folder") throw new Error("expected a folder root");
+    expect(JSON.stringify(root.tree)).toContain("fresh.md");
+  });
+
+  test("a folder re-scan preserves expansion state", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.listen(h.events);
+    await h.actions.openPaths(["/w"]);
+    h.actions.toggleExpanded("/w", "/w/guide");
+
+    h.events.emit.onFolderChanged("/w");
+    await h.flush();
+
+    const root = h.state().roots[0];
+    if (root.kind !== "folder") throw new Error("expected a folder root");
+    expect(root.expanded.has("/w/guide")).toBe(true);
+  });
+
+  test("an open-requested event opens the paths", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.listen(h.events);
+
+    h.events.emit.onOpenRequested(["/w/notes.md"]);
+    await h.flush();
+    await h.flush();
+
+    expect(h.state().roots.map((r) => r.path)).toEqual(["/w/notes.md"]);
+  });
+
+  test("a stylesheet-changed event re-applies the css", async () => {
+    const h = createHarness({ files: SAMPLE_FILES, css: "h1 { color: red }" });
+    await h.actions.listen(h.events);
+    await h.actions.reloadStylesheet();
+
+    h.ipc.setCss("h1 { color: blue }");
+    h.events.emit.onStylesheetChanged();
+    await h.flush();
+
+    expect(h.appliedCss.at(-1)).toBe("h1 { color: blue }");
+  });
+});
+
+describe("stylesheet", () => {
+  test("reloadStylesheet applies css and records it in state", async () => {
+    const h = createHarness({ css: "h1 { color: red }" });
+    await h.actions.reloadStylesheet();
+
+    expect(h.appliedCss).toEqual(["h1 { color: red }"]);
+    expect(h.state().stylesheet?.css).toBe("h1 { color: red }");
+  });
+
+  test("editStylesheet delegates to the native handler", async () => {
+    const h = createHarness();
+    await h.actions.editStylesheet();
+
+    expect(h.ipc.calls.editStylesheet).toBe(1);
+  });
+});
+
+describe("notice", () => {
+  test("dismissNotice clears it", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w/assets/logo.png"]);
+    expect(h.state().notice).not.toBeNull();
+
+    h.actions.dismissNotice();
+
+    expect(h.state().notice).toBeNull();
+  });
+
+  test("dismissing when there is no notice does not churn state", () => {
+    const h = createHarness();
+    const before = h.state();
+
+    h.actions.dismissNotice();
+
+    expect(h.state()).toBe(before);
+  });
+});
+
+describe("openViaDialog", () => {
+  test("opens whatever the picker returned", async () => {
+    const h = createHarness({
+      files: SAMPLE_FILES,
+      pickResult: ["/w/notes.md"],
+    });
+
+    await h.actions.openViaDialog(false);
+
+    expect(h.state().roots.map((r) => r.path)).toEqual(["/w/notes.md"]);
+  });
+
+  test("a cancelled dialog is a no-op", async () => {
+    const h = createHarness({ files: SAMPLE_FILES, pickResult: [] });
+
+    await h.actions.openViaDialog(false);
+
+    expect(h.state().roots).toHaveLength(0);
+  });
+});

@@ -1,0 +1,884 @@
+/**
+ * Session state and the actions that mutate it.
+ *
+ * The one invariant: **this is the truth.** Rust never remembers what's open.
+ * Every input — CLI, Finder, drop, dialog, watcher event — funnels through
+ * `openPaths`, and `syncWatches` re-derives the entire watch set from state
+ * rather than patching it, so desync is structurally impossible.
+ *
+ * Components never call `store.update`. They call actions, or emit DOM events
+ * the shell translates into actions.
+ */
+
+import type { EventBridge } from "../bridge/events.ts";
+import type { Ipc } from "../bridge/ipc.ts";
+import type { WorkspaceProvider } from "../bridge/workspace.ts";
+import {
+  asIpcError,
+  DEFAULT_SETTINGS,
+  type IpcError,
+  type Settings,
+  type Stylesheet,
+  type ThemeInfo,
+  type TreeNode,
+} from "../bridge/types.ts";
+import type { MarkdownRenderer } from "../markdown/renderer.ts";
+import * as history from "./history.ts";
+import { yieldToPaint } from "../scheduling.ts";
+import type { History } from "./history.ts";
+import type { Store } from "./store.ts";
+import { ancestorsOf, collectFiles, defaultDocumentFor, findNode } from "./tree.ts";
+
+/** A top-level entry in the sidebar: a lone file, or a folder with a tree. */
+export type Root =
+  | { kind: "file"; path: string; name: string }
+  | {
+      kind: "folder";
+      path: string;
+      name: string;
+      tree: TreeNode[];
+      expanded: ReadonlySet<string>;
+      truncated: boolean;
+    };
+
+/**
+ * A discriminated union so loading and error states are representable from day
+ * one, rather than bolted on after the first slow network-volume read.
+ */
+export type DocumentState =
+  | { status: "loading" }
+  | {
+      status: "loaded";
+      text: string;
+      html: string;
+      /** Bumped on reload; `mk-content` keys its render on it. */
+      revision: number;
+      /**
+       * False while later chunks are still rendering.
+       *
+       * A large document paints its first screenful in ~50ms and fills in behind
+       * that, so `html` is *usable but incomplete* for a moment. Consumers that care
+       * about the whole document — find, outline — must wait for this.
+       */
+      complete: boolean;
+    }
+  | { status: "error"; error: IpcError };
+
+export interface Session {
+  /** Ordered, user-visible top level. */
+  roots: Root[];
+  activePath: string | null;
+  /** Content cache keyed by path, separate from tree structure. */
+  documents: ReadonlyMap<string, DocumentState>;
+  /** Visited documents, with the scroll position each was left at. */
+  history: History;
+  stylesheet: Stylesheet | null;
+  /** Persisted preferences. */
+  settings: Settings;
+  /** Available themes, loaded once on boot. */
+  themes: readonly ThemeInfo[];
+  /** Transient message for things the UI should mention but not dwell on. */
+  notice: string | null;
+  /**
+   * A link that resolved outside every open root, awaiting confirmation.
+   *
+   * Held in state rather than shown from a handler so the prompt survives
+   * re-renders and is testable without a DOM.
+   */
+  pendingExternalOpen: { path: string; name: string } | null;
+  ui: { sidebarCollapsed: boolean };
+}
+
+export function initialSession(): Session {
+  return {
+    roots: [],
+    activePath: null,
+    documents: new Map(),
+    history: history.emptyHistory(),
+    stylesheet: null,
+    settings: { ...DEFAULT_SETTINGS },
+    themes: [],
+    notice: null,
+    pendingExternalOpen: null,
+    ui: { sidebarCollapsed: false },
+  };
+}
+
+/**
+ * The host's scroll container, injected so actions stay DOM-free.
+ *
+ * Navigation needs to read the outgoing scroll position and set the incoming one,
+ * but `session.ts` must remain testable in node — so the two operations are an
+ * interface rather than a `querySelector`.
+ */
+export interface ScrollPort {
+  get(): number;
+  set(scrollTop: number): void;
+}
+
+/** A no-op port, for tests and for before the shell has mounted. */
+export const nullScrollPort: ScrollPort = {
+  get: () => 0,
+  set: () => {},
+};
+
+export interface SessionDeps {
+  store: Store<Session>;
+  ipc: Ipc;
+  workspace: WorkspaceProvider;
+  renderer: MarkdownRenderer;
+  /** Applies user CSS to the document. Injected so actions stay DOM-free. */
+  applyStylesheet(css: string): void;
+  /** Applies theme CSS, in a layer *below* the user stylesheet. */
+  applyTheme?(css: string): void;
+  /** Defaults to a no-op; the shell installs a real one on mount. */
+  scroll?: ScrollPort;
+  /**
+   * Hand an external link to the OS. Injected because the platform mechanism
+   * differs between Tauri and a plain browser, and neither belongs here.
+   */
+  openExternal?(href: string): Promise<void>;
+}
+
+/** Why a document is being shown — decides whether history records it. */
+export type NavigateReason =
+  /** User asked for this document: push an entry. */
+  | "user"
+  /** Moving within existing history: don't push, restore scroll. */
+  | "history"
+  /** Same document, new content (watcher reload): don't push, keep scroll. */
+  | "reload";
+
+export interface SessionActions {
+  openPaths(paths: string[]): Promise<void>;
+  openViaDialog(directory: boolean): Promise<void>;
+  closeRoot(path: string): Promise<void>;
+  /**
+   * The single entry point for showing a document.
+   *
+   * Everything that navigates — sidebar, links, quick-open, back/forward — goes
+   * through here, so history and scroll behaviour can't diverge by entry point.
+   */
+  navigate(path: string, reason?: NavigateReason): Promise<void>;
+  /** Alias for `navigate(path, "user")`, kept for call-site readability. */
+  setActive(path: string): Promise<void>;
+  goBack(): Promise<void>;
+  goForward(): Promise<void>;
+  /**
+   * Follow a link found in the active document.
+   *
+   * Inside an open root: navigate in place. Outside: record a pending prompt
+   * rather than opening silently. External: hand back to the caller, which owns
+   * the platform-open decision.
+   */
+  followLink(href: string): Promise<void>;
+  /** Accept the pending outside-root open, in a new single-file window. */
+  confirmExternalOpen(): Promise<void>;
+  dismissExternalOpen(): void;
+  toggleExpanded(rootPath: string, dirPath: string): void;
+  setSidebarCollapsed(collapsed: boolean): void;
+  reloadDocument(path: string): Promise<void>;
+  handleDocumentRemoved(path: string): void;
+  reloadFolder(path: string): Promise<void>;
+  reloadStylesheet(): Promise<void>;
+  editStylesheet(): Promise<void>;
+  /** Open the active document in an external editor. */
+  editActiveDocument(): Promise<void>;
+  /** Show a path in the OS file manager (Finder, Explorer, …). */
+  revealInFileManager(path: string): Promise<void>;
+  /** Load persisted preferences and available themes, then apply the theme. */
+  loadPreferences(): Promise<void>;
+  /** Switch theme (or clear it with null) and persist the choice. */
+  setTheme(name: string | null): Promise<void>;
+  dismissNotice(): void;
+  /** Wires native events to the actions above. */
+  listen(events: EventBridge): Promise<() => void>;
+}
+
+/** Helpers for updating one root / one document without touching the rest. */
+function replaceRoot(roots: Root[], path: string, next: Root): Root[] {
+  return roots.map((r) => (r.path === path ? next : r));
+}
+
+function withDocument(
+  documents: ReadonlyMap<string, DocumentState>,
+  path: string,
+  state: DocumentState,
+): Map<string, DocumentState> {
+  const next = new Map(documents);
+  next.set(path, state);
+  return next;
+}
+
+export function createSessionActions(deps: SessionDeps): SessionActions {
+  const {
+    store,
+    ipc,
+    workspace,
+    renderer,
+    applyStylesheet,
+    applyTheme,
+    scroll = nullScrollPort,
+    openExternal,
+  } = deps;
+
+  /**
+   * Push the watch set to Rust.
+   *
+   * Derived wholesale from state — never patched. Called after every mutation
+   * that changes `roots`, which is what makes the JS-owns-state invariant hold.
+   */
+  async function syncWatches(): Promise<void> {
+    const { roots, documents, settings, themes } = store.state;
+    const folders = roots.filter((r) => r.kind === "folder").map((r) => r.path);
+
+    // Watch open documents plus file roots. A file inside a watched folder is
+    // covered by the recursive watch, but watching it directly is harmless and
+    // keeps this a simple union rather than a subtraction.
+    const files = new Set<string>(
+      roots.filter((r) => r.kind === "file").map((r) => r.path),
+    );
+    for (const path of documents.keys()) files.add(path);
+
+    // The active theme file, so editing a theme hot-reloads like custom.css does.
+    const activeTheme = themes.find((t) => t.name === settings.theme);
+    if (activeTheme) files.add(activeTheme.path);
+
+    try {
+      await ipc.watch({ files: [...files], folders });
+    } catch {
+      // A failed watch degrades to "no live reload", which shouldn't break the
+      // session or surface as a modal error.
+    }
+  }
+
+  /** Next revision for a path: one past its current one, or 0 if unloaded. */
+  function nextRevision(path: string): number {
+    const existing = store.state.documents.get(path);
+    return existing?.status === "loaded" ? existing.revision + 1 : 0;
+  }
+
+  /**
+   * In-flight renders, keyed by path.
+   *
+   * Progressive rendering spans many turns of the event loop, so a second render of
+   * the same path can start before the first finishes. Without cancellation both
+   * would append chunks into the same cache entry and interleave two documents.
+   */
+  const renders = new Map<string, AbortController>();
+
+  /**
+   * Read a document and render it into the cache.
+   *
+   * `revision` is threaded in rather than read from state: the caller may already
+   * have marked the path `loading` (so the highlight paints immediately), and that
+   * discards the previous `loaded` entry we would otherwise read the revision
+   * from. Recomputing here would reset a hot reload's revision to 0 and stop
+   * `mk-content` replacing the article.
+   */
+  async function loadDocument(path: string, revision = nextRevision(path)): Promise<void> {
+    // Abandon any render still running for this path. Without this, switching
+    // documents twice in quick succession leaves two renders appending chunks into
+    // the same cache entry, interleaving two documents' content.
+    renders.get(path)?.abort();
+    const controller = new AbortController();
+    renders.set(path, controller);
+
+    store.update((s) =>
+      s.documents.get(path)?.status === "loading"
+        ? s
+        : { ...s, documents: withDocument(s.documents, path, { status: "loading" }) },
+    );
+
+    try {
+      const doc = await ipc.readDocument(path);
+      if (controller.signal.aborted) return;
+
+      // Progressive rendering when the renderer supports it: a large document paints
+      // its first screenful in ~50ms rather than blocking for the whole render.
+      // `render` remains the fallback so a renderer needn't implement both.
+      if (renderer.renderProgressive) {
+        let html = "";
+
+        await renderer.renderProgressive(
+          doc.text,
+          { path },
+          (chunk, info) => {
+            html += chunk;
+            commit(path, doc.text, html, revision, info.last);
+          },
+          controller.signal,
+        );
+      } else {
+        const html = await renderer.render(doc.text, { path });
+        commit(path, doc.text, html, revision, true);
+      }
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      store.update((s) =>
+        s.documents.has(path)
+          ? {
+              ...s,
+              documents: withDocument(s.documents, path, {
+                status: "error",
+                error: asIpcError(err),
+              }),
+            }
+          : s,
+      );
+    } finally {
+      // Only clear if we're still the current render for this path; a newer one may
+      // have replaced us.
+      if (renders.get(path) === controller) renders.delete(path);
+    }
+  }
+
+  /**
+   * Write rendered content into the cache.
+   *
+   * Only commits if the path is still of interest — it may have been closed while we
+   * were reading or rendering.
+   */
+  function commit(
+    path: string,
+    text: string,
+    html: string,
+    revision: number,
+    complete: boolean,
+  ): void {
+    store.update((s) =>
+      s.documents.has(path)
+        ? {
+            ...s,
+            documents: withDocument(s.documents, path, {
+              status: "loaded",
+              text,
+              html,
+              revision,
+              complete,
+            }),
+          }
+        : s,
+    );
+  }
+
+  /** Expand the ancestors of a path so a newly-active file is visible. */
+  function revealPath(path: string): void {
+    store.update((s) => ({
+      ...s,
+      roots: s.roots.map((root) => {
+        if (root.kind !== "folder") return root;
+        const trail = ancestorsOf(root.tree, path);
+        if (!trail || trail.length === 0) return root;
+        const expanded = new Set(root.expanded);
+        for (const dir of trail) expanded.add(dir);
+        return { ...root, expanded };
+      }),
+    }));
+  }
+
+  /**
+   * Load and apply a theme's CSS, or clear the layer for null.
+   *
+   * A missing or unreadable theme file clears the layer rather than leaving the
+   * previous theme applied — otherwise the UI would show one theme while settings
+   * claimed another.
+   */
+  async function applyThemeByName(name: string | null): Promise<void> {
+    if (!applyTheme) return;
+
+    if (name === null) {
+      applyTheme("");
+      return;
+    }
+
+    try {
+      const sheet = await ipc.readTheme(name);
+      applyTheme(sheet.css);
+    } catch (err) {
+      applyTheme("");
+      store.update((s) => ({ ...s, notice: asIpcError(err).message }));
+    }
+  }
+
+  const actions: SessionActions = {
+    async openPaths(paths) {
+      if (paths.length === 0) return;
+
+      // Classification touches the filesystem and can fail (a revoked permission,
+      // an unmounted volume). Letting it throw would abort whatever sequence
+      // called us — during boot, that meant the app silently stopped wiring
+      // itself and links went dead.
+      let kinds;
+      try {
+        kinds = await ipc.classifyPaths(paths);
+      } catch (err) {
+        store.update((s) => ({ ...s, notice: asIpcError(err).message }));
+        return;
+      }
+
+      const skipped: string[] = [];
+      let firstDocument: string | null = null;
+
+      for (const entry of kinds) {
+        if (entry.kind === "missing" || entry.kind === "unsupported") {
+          skipped.push(entry.path);
+          continue;
+        }
+
+        if (entry.kind === "file") {
+          const already = store.state.roots.some((r) => r.path === entry.path);
+          if (!already) {
+            store.update((s) => ({
+              ...s,
+              roots: [...s.roots, { kind: "file", path: entry.path, name: entry.name }],
+            }));
+          }
+          firstDocument ??= entry.path;
+          continue;
+        }
+
+        // Folder. Re-scanning an already-open folder is a refresh, not a
+        // duplicate — so replace in place and keep its expansion state.
+        try {
+          const tree = await workspace.scan(entry.path);
+          const existing = store.state.roots.find((r) => r.path === entry.path);
+          // A folder root starts expanded — opening one you then have to click
+          // open is a pointless step. Its own path is in the set, so collapsing
+          // it uses the same mechanism as any other directory.
+          const expanded =
+            existing?.kind === "folder"
+              ? existing.expanded
+              : new Set<string>([tree.path]);
+
+          const root: Root = {
+            kind: "folder",
+            path: tree.path,
+            name: tree.name,
+            tree: tree.children,
+            expanded,
+            truncated: tree.truncated,
+          };
+
+          store.update((s) => ({
+            ...s,
+            roots: existing
+              ? replaceRoot(s.roots, entry.path, root)
+              : [...s.roots, root],
+          }));
+
+          firstDocument ??= defaultDocumentFor(tree.children);
+        } catch (err) {
+          skipped.push(entry.path);
+          const { message } = asIpcError(err);
+          store.update((s) => ({ ...s, notice: message }));
+        }
+      }
+
+      if (skipped.length > 0) {
+        // Report rather than silently dropping — otherwise a dragged PDF looks
+        // like a bug in the drop handler.
+        store.update((s) => ({
+          ...s,
+          notice:
+            s.notice ??
+            `Skipped ${skipped.length} item${skipped.length === 1 ? "" : "s"} (not markdown)`,
+        }));
+      }
+
+      // Only move focus if nothing is showing yet; opening a second file
+      // shouldn't yank the user off what they're reading.
+      if (firstDocument && store.state.activePath === null) {
+        await actions.navigate(firstDocument);
+      } else {
+        await syncWatches();
+      }
+    },
+
+    async openViaDialog(directory) {
+      const picked = await ipc.pickPaths({ directory });
+      await actions.openPaths(picked);
+    },
+
+    async closeRoot(path) {
+      store.update((s) => {
+        const roots = s.roots.filter((r) => r.path !== path);
+
+        // Evict only documents no surviving root can reach — a file present in
+        // two open folders stays cached.
+        const reachable = new Set<string>();
+        for (const root of roots) {
+          if (root.kind === "file") reachable.add(root.path);
+          else for (const file of collectFiles(root.tree)) reachable.add(file);
+        }
+
+        const documents = new Map(
+          [...s.documents].filter(([p]) => reachable.has(p)),
+        );
+
+        const activeStillOpen =
+          s.activePath !== null && reachable.has(s.activePath);
+
+        return {
+          ...s,
+          roots,
+          documents,
+          activePath: activeStillOpen ? s.activePath : null,
+          // Without pruning, back would navigate to an evicted document and
+          // silently re-read it from disk — or fail if the file is gone.
+          history: history.prune(s.history, (p) => reachable.has(p)),
+        };
+      });
+
+      // Fall back to something visible rather than an empty pane.
+      if (store.state.activePath === null) {
+        const next = firstAvailableDocument(store.state.roots);
+        if (next) {
+          await actions.navigate(next);
+          return;
+        }
+      }
+      await syncWatches();
+    },
+
+    async navigate(path, reason = "user") {
+      const previous = store.state.activePath;
+
+      // Read the outgoing position *before* the DOM changes — this is the only
+      // moment it's knowable, which is why it isn't tracked on scroll.
+      const outgoing = previous === null ? 0 : scroll.get();
+
+      const cached = store.state.documents.get(path);
+      const isCached = cached?.status === "loaded";
+      // Captured before the `loading` update below discards the current entry.
+      const revision = nextRevision(path);
+
+      // Commit the selection *and* a loading state, always — even when the document
+      // is already in the cache.
+      //
+      // Skipping the loading state for a cached document was the bug: with no state
+      // transition, `mk-content` went straight from the old content to the new in one
+      // synchronous step, so the sidebar highlight and the content insertion landed in
+      // the same paint. Nothing appeared until parsing and inserting the HTML had
+      // finished — which is itself 13–180ms of work, independent of any file read.
+      //
+      // The cached HTML is kept in a local rather than left in the store, so this
+      // update genuinely replaces the entry and the placeholder renders.
+      const cachedHtml = isCached ? cached.html : null;
+      const cachedText = isCached ? cached.text : null;
+
+      store.update((s) => ({
+        ...s,
+        activePath: path,
+        documents: withDocument(s.documents, path, { status: "loading" }),
+        history:
+          reason === "user" ? history.push(s.history, path, outgoing) : s.history,
+      }));
+
+      revealPath(path);
+
+      // Scroll to the top before the content lands.
+      //
+      // Correct because the outgoing document is replaced by a skeleton the moment
+      // navigation starts, so there's nothing the user is still reading to yank. It
+      // also means the new document's first chunk paints at the top rather than
+      // appearing mid-scroll and jumping.
+      if (reason === "user" && previous !== path) scroll.set(0);
+
+      // Let the browser paint the selection and skeleton before doing any work.
+      //
+      // Unconditional, because a cached document still costs a parse and a DOM
+      // insertion. Microtasks — including Lit's update cycle — all drain before a
+      // paint, so without this the placeholder is written to the DOM and immediately
+      // overwritten, never visible.
+      await yieldToPaint();
+
+      if (cachedHtml !== null && cachedText !== null) {
+        // Restore from cache rather than re-reading and re-rendering.
+        commit(path, cachedText, cachedHtml, revision, true);
+      } else {
+        await loadDocument(path, revision);
+      }
+
+      // History navigation restores after the content exists, since the target
+      // offset may exceed a shorter document's height and get clamped.
+      if (reason === "history") {
+        scroll.set(history.current(store.state.history)?.scrollTop ?? 0);
+      }
+
+      await syncWatches();
+    },
+
+    setActive(path) {
+      return actions.navigate(path, "user");
+    },
+
+    async goBack() {
+      const outgoing = scroll.get();
+      if (!history.canGoBack(store.state.history)) return;
+
+      store.update((s) => ({ ...s, history: history.back(s.history, outgoing) }));
+
+      const entry = history.current(store.state.history);
+      if (entry) await actions.navigate(entry.path, "history");
+    },
+
+    async goForward() {
+      const outgoing = scroll.get();
+      if (!history.canGoForward(store.state.history)) return;
+
+      store.update((s) => ({
+        ...s,
+        history: history.forward(s.history, outgoing),
+      }));
+
+      const entry = history.current(store.state.history);
+      if (entry) await actions.navigate(entry.path, "history");
+    },
+
+    async followLink(href) {
+      const from = store.state.activePath;
+      if (from === null) return;
+
+      const roots = store.state.roots.map((r) => r.path);
+      const resolved = await ipc.resolveRelative(from, href, roots);
+
+      switch (resolved.kind) {
+        case "inside":
+          await actions.navigate(resolved.path);
+          return;
+
+        case "outside":
+          // Recorded, not opened: the user decides whether a link can pull a
+          // file in from outside the folder they opened.
+          store.update((s) => ({
+            ...s,
+            pendingExternalOpen: {
+              path: resolved.path,
+              name: resolved.path.split("/").filter(Boolean).pop() ?? resolved.path,
+            },
+          }));
+          return;
+
+        case "missing":
+          store.update((s) => ({
+            ...s,
+            notice: `${resolved.path} doesn't exist`,
+          }));
+          return;
+
+        case "unsupported":
+          store.update((s) => ({
+            ...s,
+            notice: `Can't open ${resolved.path}`,
+          }));
+          return;
+
+        case "external":
+          await openExternal?.(resolved.href);
+          return;
+      }
+    },
+
+    async confirmExternalOpen() {
+      const pending = store.state.pendingExternalOpen;
+      if (pending === null) return;
+
+      store.update((s) => ({ ...s, pendingExternalOpen: null }));
+
+      try {
+        // A new single-file window, deliberately: the file isn't part of this
+        // window's folder, so adding it as a root here would blur the scope the
+        // user opened.
+        await ipc.openInNewWindow(pending.path);
+      } catch (err) {
+        store.update((s) => ({ ...s, notice: asIpcError(err).message }));
+      }
+    },
+
+    dismissExternalOpen() {
+      store.update((s) =>
+        s.pendingExternalOpen === null ? s : { ...s, pendingExternalOpen: null },
+      );
+    },
+
+    toggleExpanded(rootPath, dirPath) {
+      store.update((s) => ({
+        ...s,
+        roots: s.roots.map((root) => {
+          if (root.path !== rootPath || root.kind !== "folder") return root;
+          const expanded = new Set(root.expanded);
+          if (expanded.has(dirPath)) expanded.delete(dirPath);
+          else expanded.add(dirPath);
+          return { ...root, expanded };
+        }),
+      }));
+    },
+
+    setSidebarCollapsed(collapsed) {
+      store.update((s) => ({ ...s, ui: { ...s.ui, sidebarCollapsed: collapsed } }));
+    },
+
+    async reloadDocument(path) {
+      // A theme file lives in the watch set too; a change there means reload the
+      // theme, not look for a document we never opened.
+      const activeTheme = store.state.themes.find(
+        (t) => t.name === store.state.settings.theme,
+      );
+      if (activeTheme?.path === path) {
+        await applyThemeByName(store.state.settings.theme);
+        return;
+      }
+
+      // Ignore churn for files we aren't holding — the watcher is coarser than
+      // the document cache, by design.
+      if (!store.state.documents.has(path)) return;
+      await loadDocument(path);
+    },
+
+    handleDocumentRemoved(path) {
+      if (!store.state.documents.has(path)) return;
+      store.update((s) => ({
+        ...s,
+        documents: withDocument(s.documents, path, {
+          status: "error",
+          error: { kind: "notFound", message: `${path} was moved or deleted` },
+        }),
+      }));
+    },
+
+    async reloadFolder(path) {
+      const existing = store.state.roots.find((r) => r.path === path);
+      if (!existing || existing.kind !== "folder") return;
+
+      try {
+        const tree = await workspace.scan(path);
+        store.update((s) => ({
+          ...s,
+          roots: replaceRoot(s.roots, path, {
+            kind: "folder",
+            path: tree.path,
+            name: tree.name,
+            tree: tree.children,
+            expanded: existing.expanded,
+            truncated: tree.truncated,
+          }),
+        }));
+        await syncWatches();
+      } catch {
+        // The folder may have been deleted; leave the last good tree in place
+        // rather than blanking the sidebar.
+      }
+    },
+
+    async reloadStylesheet() {
+      try {
+        const sheet = await ipc.userStylesheet();
+        applyStylesheet(sheet.css);
+        store.update((s) => ({ ...s, stylesheet: sheet }));
+        await syncWatches();
+      } catch (err) {
+        store.update((s) => ({ ...s, notice: asIpcError(err).message }));
+      }
+    },
+
+    async editStylesheet() {
+      try {
+        await ipc.editUserStylesheet();
+      } catch (err) {
+        store.update((s) => ({ ...s, notice: asIpcError(err).message }));
+      }
+    },
+
+    async editActiveDocument() {
+      const path = store.state.activePath;
+      if (path === null) return;
+
+      try {
+        await ipc.editDocument(path);
+      } catch (err) {
+        store.update((s) => ({ ...s, notice: asIpcError(err).message }));
+      }
+    },
+
+    async revealInFileManager(path) {
+      try {
+        await ipc.revealInFileManager(path);
+      } catch (err) {
+        store.update((s) => ({ ...s, notice: asIpcError(err).message }));
+      }
+    },
+
+    async loadPreferences() {
+      // Themes and settings load together: the stored theme name is meaningless
+      // without the list to validate it against.
+      const [settings, themes] = await Promise.all([
+        ipc.readSettings().catch(() => ({ ...DEFAULT_SETTINGS })),
+        ipc.listThemes().catch(() => [] as ThemeInfo[]),
+      ]);
+
+      // A theme the user deleted by hand shouldn't leave the app pointing at
+      // something that no longer exists.
+      const valid =
+        settings.theme !== null && themes.some((t) => t.name === settings.theme)
+          ? settings.theme
+          : null;
+
+      store.update((s) => ({
+        ...s,
+        settings: { ...settings, theme: valid },
+        themes,
+      }));
+
+      if (valid !== null) await applyThemeByName(valid);
+    },
+
+    async setTheme(name) {
+      const exists = name === null || store.state.themes.some((t) => t.name === name);
+      if (!exists) return;
+
+      store.update((s) => ({ ...s, settings: { ...s.settings, theme: name } }));
+
+      await applyThemeByName(name);
+
+      try {
+        await ipc.writeSettings(store.state.settings);
+      } catch (err) {
+        // The theme is already applied; failing to persist is worth reporting but
+        // shouldn't revert what the user just chose.
+        store.update((s) => ({ ...s, notice: asIpcError(err).message }));
+      }
+
+      await syncWatches();
+    },
+
+    dismissNotice() {
+      store.update((s) => (s.notice === null ? s : { ...s, notice: null }));
+    },
+
+    listen(events) {
+      return events.subscribe({
+        onDocumentChanged: (path) => void actions.reloadDocument(path),
+        onDocumentRemoved: (path) => actions.handleDocumentRemoved(path),
+        onFolderChanged: (path) => void actions.reloadFolder(path),
+        onStylesheetChanged: () => void actions.reloadStylesheet(),
+        onOpenRequested: (paths) => void actions.openPaths(paths),
+      });
+    },
+  };
+
+  return actions;
+}
+
+/** Falls back to something visible when the active document goes away. */
+function firstAvailableDocument(roots: readonly Root[]): string | null {
+  for (const root of roots) {
+    if (root.kind === "file") return root.path;
+    const candidate = defaultDocumentFor(root.tree);
+    if (candidate) return candidate;
+  }
+  return null;
+}
+
+/** Re-exported so components can locate a node without importing tree.ts. */
+export { findNode };

@@ -1,0 +1,187 @@
+/**
+ * Typed `invoke` wrappers — one of only two modules that may import
+ * `@tauri-apps/api`.
+ *
+ * Everything native is behind the `Ipc` interface, which buys three things:
+ * `mock.ts` gives a plain-browser dev loop with no Rust rebuild, every action
+ * becomes unit-testable, and a Tauri API change touches exactly one file.
+ */
+
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+
+import {
+  MARKDOWN_EXTENSIONS,
+  asIpcError,
+  type Document,
+  type FolderTree,
+  type PathKind,
+  type Resolved,
+  type Settings,
+  type Stylesheet,
+  type ThemeInfo,
+  type WatchRequest,
+} from "./types.ts";
+
+export interface Ipc {
+  readDocument(path: string): Promise<Document>;
+  /** First `maxBytes` of a document, for hover previews. */
+  readHead(path: string, maxBytes: number): Promise<Document>;
+  readFolder(path: string): Promise<FolderTree>;
+  classifyPaths(paths: string[]): Promise<PathKind[]>;
+  /** Resolve a markdown link target against the open roots. */
+  resolveRelative(from: string, href: string, roots: string[]): Promise<Resolved>;
+  watch(request: WatchRequest): Promise<void>;
+  userStylesheet(): Promise<Stylesheet>;
+  editUserStylesheet(): Promise<void>;
+  /** Open a document in an external editor. */
+  editDocument(path: string): Promise<void>;
+  /** Show a path in the OS file manager. */
+  revealInFileManager(path: string): Promise<void>;
+  listThemes(): Promise<ThemeInfo[]>;
+  readTheme(name: string): Promise<Stylesheet>;
+  readSettings(): Promise<Settings>;
+  writeSettings(settings: Settings): Promise<void>;
+  takeLaunchPaths(): Promise<string[]>;
+  /** Open one document in a new single-file window. */
+  openInNewWindow(path: string): Promise<void>;
+  /** Native file/folder picker. Resolves to `[]` when cancelled. */
+  pickPaths(options: { directory: boolean }): Promise<string[]>;
+}
+
+/**
+ * Rethrow as a normalized `IpcError`.
+ *
+ * Without this, every call site has to cope with both Rust's `{kind, message}`
+ * and JS `Error`s. Normalizing at the boundary means the store only handles one
+ * shape.
+ */
+async function call<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    throw asIpcError(err);
+  }
+}
+
+export function createTauriIpc(): Ipc {
+  return {
+    readDocument: (path) => call(() => invoke<Document>("read_document", { path })),
+
+    readHead: (path, maxBytes) =>
+      call(() => invoke<Document>("read_head", { path, maxBytes })),
+
+    readFolder: (path) => call(() => invoke<FolderTree>("read_folder", { path })),
+
+    classifyPaths: (paths) =>
+      call(() => invoke<PathKind[]>("classify_paths", { pathsIn: paths })),
+
+    resolveRelative: (from, href, roots) =>
+      call(() => invoke<Resolved>("resolve_relative", { from, href, roots })),
+
+    watch: (request) => call(() => invoke<void>("watch", { request })),
+
+    userStylesheet: () => call(() => invoke<Stylesheet>("user_stylesheet")),
+
+    editUserStylesheet: () => call(() => invoke<void>("edit_user_stylesheet")),
+
+    editDocument: (path) => call(() => invoke<void>("edit_document", { path })),
+
+    revealInFileManager: (path) =>
+      call(async () => {
+        const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
+        await revealItemInDir(path);
+      }),
+
+    listThemes: () => call(() => invoke<ThemeInfo[]>("list_themes")),
+
+    readTheme: (name) => call(() => invoke<Stylesheet>("read_theme", { name })),
+
+    readSettings: () => call(() => invoke<Settings>("read_settings")),
+
+    writeSettings: (settings) =>
+      call(() => invoke<void>("write_settings", { settings })),
+
+    takeLaunchPaths: () => call(() => invoke<string[]>("take_launch_paths")),
+
+    openInNewWindow: (path) =>
+      call(() => invoke<void>("open_in_new_window", { path })),
+
+    pickPaths: ({ directory }) =>
+      call(async () => {
+        const result = await openDialog({
+          multiple: !directory,
+          directory,
+          filters: directory
+            ? undefined
+            : [{ name: "Markdown", extensions: [...MARKDOWN_EXTENSIONS] }],
+        });
+        if (result === null) return [];
+        return Array.isArray(result) ? result : [result];
+      }),
+  };
+}
+
+/** One entry in a native context menu. */
+export interface NativeMenuItem {
+  id: string;
+  label: string;
+  enabled?: boolean;
+  /** Renders a separator; `label`, `id`, and `run` are ignored. */
+  separator?: boolean;
+  run?(): void;
+}
+
+/**
+ * Show a native context menu at the pointer.
+ *
+ * Native rather than an HTML popup: a right-click menu is an OS affordance, and a
+ * custom one gets details wrong in ways users notice — it can't extend past the
+ * window bounds, doesn't match system appearance or animation, and ignores
+ * platform conventions for ordering and keyboard behaviour.
+ *
+ * Each item's `run` is invoked when chosen. Callback rather than a resolved id
+ * because Tauri gives no "menu dismissed" signal: `popup()` resolves once the menu
+ * is *shown*, so a promise-of-selection would either hang on dismissal or need a
+ * timeout racing the user's click.
+ *
+ * Kept here so `@tauri-apps/api` stays confined to this module.
+ */
+export async function showContextMenu(
+  items: readonly NativeMenuItem[],
+): Promise<void> {
+  const { Menu } = await import("@tauri-apps/api/menu");
+
+  const menu = await Menu.new({
+    items: items.map((item) =>
+      item.separator
+        ? { item: "Separator" }
+        : {
+            id: item.id,
+            text: item.label,
+            enabled: item.enabled ?? true,
+            action: () => item.run?.(),
+          },
+    ),
+  });
+
+  // No position argument: Tauri pops at the current mouse location, which is
+  // where a context menu belongs and saves converting coordinates.
+  await menu.popup();
+}
+
+/** True when running inside the Tauri webview rather than a plain browser. */
+export function isTauri(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+/**
+ * Convert a filesystem path into a URL the webview may load.
+ *
+ * Kept here rather than in the renderer so `@tauri-apps/api` stays confined to
+ * this module. Under a strict CSP a bare `file://` URL is blocked, so local
+ * images need the `asset:` protocol.
+ */
+export function resolveAssetUrl(path: string): string {
+  return convertFileSrc(path);
+}

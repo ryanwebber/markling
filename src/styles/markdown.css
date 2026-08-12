@@ -1,0 +1,261 @@
+/* Default article styles.
+ *
+ * These live in a global sheet rather than a component's `static styles` because
+ * `mk-content` renders into the light DOM — which is the whole point: bare
+ * selectors here, and bare selectors in the user's custom.css, targeting the same
+ * nodes. custom.css is adopted after this file, so it always wins.
+ *
+ * Everything is scoped under `.mk-article` so these document-level rules can't
+ * splatter onto app chrome. (Chrome is behind shadow roots anyway, but the
+ * scoping keeps the intent legible.)
+ */
+
+.mk-article {
+  max-width: var(--mk-content-width);
+  margin: 0 auto;
+  padding: var(--mk-content-padding);
+
+  /* Re-enable selection for the content itself. */
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* An article with nothing in it takes no space.
+ *
+ * The element is always present so the loading skeleton has a container, but with no
+ * document open `mk-empty-state` owns the pane — an empty article would otherwise
+ * contribute its padding and push that content down. */
+.mk-article:empty {
+  display: none;
+}
+
+/* Loading placeholder ------------------------------------------------------- */
+
+/* Blocky bars where text will go, shown while a document is read.
+ *
+ * The alternatives were both worse: blanking to the background flashed on every
+ * navigation, and holding the previous document made the click feel ignored — the app
+ * looked unresponsive even though it had responded instantly. A skeleton gives
+ * immediate feedback *and* fills the space.
+ *
+ * Sized in `em` against the article's own type scale, so the bars line up with the
+ * text that replaces them rather than jumping. */
+.mk-skeleton {
+  height: 0.75em;
+  margin-bottom: 0.7em;
+  border-radius: 3px;
+  background: var(--mk-color-border);
+  /* Subtle, because this is scaffolding rather than content. */
+  opacity: 0.55;
+}
+
+.mk-skeleton-heading {
+  height: 1.35em;
+  margin-bottom: 1.1em;
+  /* Slightly stronger, mirroring a heading's visual weight. */
+  opacity: 0.7;
+}
+
+.mk-skeleton-gap {
+  margin-bottom: 2em;
+}
+
+/* A slow pulse says "working" without the distraction of a travelling shimmer.
+ *
+ * Honoured only when the user hasn't asked for reduced motion; a static skeleton
+ * still communicates the state perfectly well. */
+@media (prefers-reduced-motion: no-preference) {
+  .mk-skeleton {
+    animation: mk-skeleton-pulse 1.6s ease-in-out infinite;
+  }
+}
+
+@keyframes mk-skeleton-pulse {
+  0%,
+  100% {
+    opacity: 0.4;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+
+/* Headings ------------------------------------------------------------------ */
+
+.mk-article h1,
+.mk-article h2,
+.mk-article h3,
+.mk-article h4,
+.mk-article h5,
+.mk-article h6 {
+  margin: 2em 0 0.6em;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.mk-article > :first-child {
+  margin-top: 0;
+}
+
+.mk-article h1 {
+  font-size: 1.9em;
+  letter-spacing: -0.02em;
+}
+.mk-article h2 {
+  font-size: 1.45em;
+}
+.mk-article h3 {
+  font-size: 1.2em;
+}
+.mk-article h4 {
+  font-size: 1em;
+}
+.mk-article h5,
+.mk-article h6 {
+  font-size: 0.9em;
+  color: var(--mk-color-muted);
+}
+
+.mk-article h1,
+.mk-article h2 {
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--mk-color-border);
+}
+
+/* Text --------------------------------------------------------------------- */
+
+.mk-article p,
+.mk-article ul,
+.mk-article ol,
+.mk-article blockquote,
+.mk-article pre,
+.mk-article table {
+  margin: 0 0 1.1em;
+}
+
+.mk-article a {
+  color: var(--mk-color-accent);
+  text-decoration-color: color-mix(in srgb, var(--mk-color-accent) 40%, transparent);
+  text-underline-offset: 2px;
+}
+
+.mk-article a:hover {
+  text-decoration-color: currentColor;
+}
+
+.mk-article strong {
+  font-weight: 600;
+}
+
+.mk-article hr {
+  height: 1px;
+  margin: 2.5em 0;
+  border: 0;
+  background: var(--mk-color-border);
+}
+
+/* Lists -------------------------------------------------------------------- */
+
+.mk-article ul,
+.mk-article ol {
+  padding-left: 1.5em;
+}
+
+.mk-article li + li {
+  margin-top: 0.25em;
+}
+
+.mk-article li > ul,
+.mk-article li > ol {
+  margin: 0.25em 0 0;
+}
+
+.mk-article input[type="checkbox"] {
+  margin-right: 0.4em;
+}
+
+/* Quotes ------------------------------------------------------------------- */
+
+.mk-article blockquote {
+  padding-left: 1.1em;
+  border-left: 2px solid var(--mk-color-border);
+  color: var(--mk-color-muted);
+}
+
+.mk-article blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+/* Code --------------------------------------------------------------------- */
+
+.mk-article code {
+  padding: 0.15em 0.35em;
+  border-radius: 3px;
+  background: var(--mk-color-code-bg);
+  font-family: var(--mk-font-mono);
+  font-size: 0.875em;
+}
+
+.mk-article pre {
+  padding: 0.9em 1.1em;
+  border-radius: var(--mk-radius);
+  background: var(--mk-color-code-bg);
+  overflow-x: auto;
+  line-height: 1.5;
+}
+
+.mk-article pre code {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  font-size: 0.85em;
+}
+
+/* Tables ------------------------------------------------------------------- */
+
+.mk-article table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95em;
+}
+
+.mk-article th,
+.mk-article td {
+  padding: 0.45em 0.7em;
+  border: 1px solid var(--mk-color-border);
+  text-align: left;
+}
+
+.mk-article th {
+  background: var(--mk-color-surface);
+  font-weight: 600;
+}
+
+/* Media -------------------------------------------------------------------- */
+
+.mk-article img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--mk-radius);
+}
+
+/* Find highlights ---------------------------------------------------------- */
+
+/* Painted via the CSS Custom Highlight API, so there are no elements to style —
+ * these pseudo-elements are the only way to reach them. Document-level because the
+ * article is in the light DOM; a component stylesheet would never apply.
+ *
+ * Only `color`, `background-color`, and a few text-decoration properties are
+ * honoured on ::highlight() — layout properties are ignored by design, since a
+ * highlight must not reflow the text it marks. */
+::highlight(mk-find) {
+  background-color: var(--mk-color-find);
+  color: var(--mk-color-find-text);
+}
+
+/* The current match, distinct from the rest so it's findable at a glance. */
+::highlight(mk-find-current) {
+  background-color: var(--mk-color-find-current);
+  color: var(--mk-color-find-current-text);
+}
