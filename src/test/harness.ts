@@ -28,27 +28,85 @@ import { createFakeRenderer, type FakeRenderer } from "./fake-renderer.ts";
  * Navigation reads the outgoing position and writes the incoming one, so tests
  * need to both set a position (simulating the user having scrolled) and observe
  * what navigation wrote.
+ *
+ * Can also model **clamping**, which is opt-in. A browser clamps `scrollTop` to the
+ * content's current range, so writing 640 to a scroller whose article hasn't been laid
+ * out yet yields 0, not 640. A fake that stores whatever it's handed cannot fail when
+ * navigation scrolls too early — which is exactly the bug that shipped: the document
+ * opened at the top while four tests asserting the offset passed.
+ *
+ * Unclamped by default, because most tests here are about history bookkeeping rather
+ * than layout timing and shouldn't have to describe a viewport. Tests that care call
+ * `simulateLayout`, after which writes clamp the way the DOM would.
  */
 export interface FakeScroll extends ScrollPort {
   /** Simulate the user scrolling the current document. */
   scrollTo(value: number): void;
-  /** Every value navigation wrote, in order. */
+  /** Every value navigation *attempted* to write, before clamping. */
   readonly writes: number[];
+  /**
+   * Set the scrollable range, as a laid-out document would offer.
+   *
+   * Enables clamping from the first call, and applies any pending `reserve` — which is
+   * what the host does, since layout is precisely when a reserved offset becomes
+   * reachable. Pass 0 for "nothing laid out yet".
+   */
+  simulateLayout(scrollableHeight: number): void;
 }
 
 export function createFakeScroll(): FakeScroll {
   let position = 0;
+  // Infinity means "layout unknown" — no clamping until a test opts in.
+  let scrollable = Infinity;
+  let reserved: number | null = null;
   const writes: number[] = [];
+
+  const clamp = (value: number): number => Math.max(0, Math.min(value, scrollable));
+
+  /**
+   * Apply a pending reservation, mirroring the host's observer callback.
+   *
+   * Deliberately *not* called from `reserve`. In the app the article element is reused
+   * between documents, so at the moment a reservation is made it still holds the outgoing
+   * document at full height — applying eagerly would succeed against the old range, look
+   * satisfied, and be discarded before the new content arrived. That bug shipped, so the
+   * fake reproduces the constraint: a reservation only ever lands on `simulateLayout`.
+   */
+  const applyReservation = (): void => {
+    if (reserved === null) return;
+    position = clamp(reserved);
+    // Satisfied only once the range could actually hold it, as in mk-app.
+    if (position === reserved) reserved = null;
+  };
 
   return {
     writes,
     get: () => position,
     set: (value) => {
-      position = value;
+      // Recorded before clamping: a test asserting intent wants the requested value,
+      // while `get()` reports where a real scroller would actually end up.
       writes.push(value);
+      reserved = null;
+      position = clamp(value);
+    },
+    reserve: (value) => {
+      writes.push(value);
+      reserved = value;
+      // With no layout modelled (`Infinity`), there is no later event to apply on, so
+      // land it now — those tests are about *what* was scrolled to, not when. Once a test
+      // opts into a range, timing is under test and the reservation waits for layout.
+      if (scrollable === Infinity) applyReservation();
     },
     scrollTo: (value) => {
-      position = value;
+      position = clamp(value);
+    },
+    simulateLayout: (scrollableHeight) => {
+      scrollable = scrollableHeight;
+      // Content appearing doesn't move the scroller, but content *shrinking* clamps an
+      // existing position — same as the DOM.
+      position = clamp(position);
+      // Layout is exactly when the host applies a reservation.
+      applyReservation();
     },
   };
 }

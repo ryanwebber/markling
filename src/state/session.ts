@@ -114,12 +114,27 @@ export function initialSession(): Session {
 export interface ScrollPort {
   get(): number;
   set(scrollTop: number): void;
+  /**
+   * Apply a position as soon as the content is tall enough to hold it.
+   *
+   * `set` cannot do this job. A browser clamps `scrollTop` to the range that exists at
+   * the moment of the write, so setting an offset before the article is laid out yields
+   * 0 — but waiting for layout and *then* setting means a frame has already been painted
+   * at the wrong position, which is a visible blink of content sliding into place.
+   *
+   * Reserving the target instead lets the host apply it in the same frame the content
+   * first occupies, so the document's first painted frame is already at the right
+   * position. Superseded by any later `set` or `reserve`, so a fast second navigation
+   * can't be dragged to a stale offset.
+   */
+  reserve(scrollTop: number): void;
 }
 
 /** A no-op port, for tests and for before the shell has mounted. */
 export const nullScrollPort: ScrollPort = {
   get: () => 0,
   set: () => {},
+  reserve: () => {},
 };
 
 export interface SessionDeps {
@@ -138,6 +153,17 @@ export interface SessionDeps {
    * differs between Tauri and a plain browser, and neither belongs here.
    */
   openExternal?(href: string): Promise<void>;
+}
+
+/** Extra navigation instructions that aren't implied by the reason. */
+export interface NavigateOptions {
+  /**
+   * Where to scroll once the content exists.
+   *
+   * Set when clicking a hover preview, so the document opens at the position you had
+   * scrolled to inside the miniature rather than at the top.
+   */
+  scrollTop?: number;
 }
 
 /** Why a document is being shown — decides whether history records it. */
@@ -159,7 +185,11 @@ export interface SessionActions {
    * Everything that navigates — sidebar, links, quick-open, back/forward — goes
    * through here, so history and scroll behaviour can't diverge by entry point.
    */
-  navigate(path: string, reason?: NavigateReason): Promise<void>;
+  navigate(
+    path: string,
+    reason?: NavigateReason,
+    options?: NavigateOptions,
+  ): Promise<void>;
   /** Alias for `navigate(path, "user")`, kept for call-site readability. */
   setActive(path: string): Promise<void>;
   goBack(): Promise<void>;
@@ -541,7 +571,7 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
       await syncWatches();
     },
 
-    async navigate(path, reason = "user") {
+    async navigate(path, reason = "user", options) {
       const previous = store.state.activePath;
 
       // Read the outgoing position *before* the DOM changes — this is the only
@@ -577,13 +607,33 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
 
       revealPath(path);
 
-      // Scroll to the top before the content lands.
+      // Where the incoming document should sit once it exists.
       //
-      // Correct because the outgoing document is replaced by a skeleton the moment
-      // navigation starts, so there's nothing the user is still reading to yank. It
-      // also means the new document's first chunk paints at the top rather than
-      // appearing mid-scroll and jumping.
-      if (reason === "user" && previous !== path) scroll.set(0);
+      // `scrollTop` comes from a hover preview: clicking one opens the document where
+      // you'd scrolled to inside the miniature, so reading continues rather than
+      // restarting. History supplies its own recorded position.
+      const target =
+        reason === "history"
+          ? (history.current(store.state.history)?.scrollTop ?? 0)
+          : options?.scrollTop;
+
+      // Reserved *before* the content is requested, not applied after it arrives.
+      //
+      // A browser clamps `scrollTop` to the range that exists at the moment of the
+      // write, so setting a target before layout silently becomes 0. The obvious repair
+      // — wait for a paint, then set — trades one bug for a worse-looking one: the frame
+      // it waits for is painted at the old position, so the document visibly appears at
+      // the top and then jumps. Reserving lets the host apply the offset in the same
+      // frame the content first occupies, so the first frame the user sees is already
+      // correct.
+      if (target !== undefined && target > 0) {
+        scroll.reserve(target);
+      } else if (reason === "user" && previous !== path) {
+        // Scroll to the top before the content lands. Correct because the outgoing
+        // document is replaced by a skeleton the moment navigation starts, so there's
+        // nothing the user is still reading to yank.
+        scroll.set(0);
+      }
 
       // Let the browser paint the selection and skeleton before doing any work.
       //
@@ -600,11 +650,9 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
         await loadDocument(path, revision);
       }
 
-      // History navigation restores after the content exists, since the target
-      // offset may exceed a shorter document's height and get clamped.
-      if (reason === "history") {
-        scroll.set(history.current(store.state.history)?.scrollTop ?? 0);
-      }
+      // No scroll call here: the target was reserved before the content was requested,
+      // so the host applies it in the same frame the content first fills. Writing it
+      // again now would be a second write one frame later — the blink this avoids.
 
       await syncWatches();
     },

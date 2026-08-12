@@ -1,7 +1,69 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { canGoBack, canGoForward } from "./selectors.ts";
-import { createHarness, SAMPLE_FILES } from "../test/harness.ts";
+import { createHarness, SAMPLE_FILES, type Harness } from "../test/harness.ts";
+
+/**
+ * Give the node environment a frame loop, so `yieldToPaint` takes its real path.
+ *
+ * Without this it falls back to a single macrotask, which collapses the distinction the
+ * scroll-target tests depend on: layout and the wait-for-paint would land in the same
+ * queue in whichever order they happened to be scheduled, and the test would pass or
+ * fail for reasons unrelated to the code under test.
+ *
+ * A frame is modelled as a macrotask. That's enough, because what matters is only that
+ * `yieldToPaint` waits for *two* of them — which is what leaves a slot in between for
+ * layout to happen, exactly as a browser does.
+ */
+function installFrames(): () => void {
+  const target = globalThis as { requestAnimationFrame?: (cb: () => void) => number };
+  const previous = target.requestAnimationFrame;
+
+  target.requestAnimationFrame = (callback: () => void): number => {
+    setTimeout(callback, 0);
+    return 0;
+  };
+
+  return () => {
+    if (previous) target.requestAnimationFrame = previous;
+    else delete target.requestAnimationFrame;
+  };
+}
+
+/**
+ * Withhold the scroll range until the document is committed *and* a frame has passed —
+ * which is when a browser would actually have laid the article out.
+ *
+ * Hangs off the store rather than test setup because timing is the entire point: a plain
+ * `setTimeout` in the test body fires long before navigation reaches its scroll call,
+ * which makes the withheld range invisible and the assertion vacuous.
+ *
+ * The real sequence is: `commit` updates the store → notifications flush on a microtask →
+ * the component renders → the browser lays out on the next frame. Reproducing that here
+ * means a navigation which scrolls straight after committing writes into a zero-range
+ * scroller and clamps to 0, exactly as it did in the app.
+ */
+function layoutOnPaint(h: Harness, scrollableHeight: number, path: string): void {
+  h.scroll.simulateLayout(0);
+
+  const stop = h.store.subscribe((s) => {
+    if (s.documents.get(path)?.status !== "loaded") return;
+    stop();
+    requestAnimationFrame(() => h.scroll.simulateLayout(scrollableHeight));
+  });
+}
+
+/**
+ * Wait for the frame layout happens on.
+ *
+ * `navigate` no longer awaits the scroll being applied — it reserves the position and
+ * returns, leaving the host to apply it when the content arrives. That's the point of the
+ * design, so tests have to wait for the same frame the browser would.
+ */
+async function afterLayout(): Promise<void> {
+  await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+  await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+}
 
 describe("openPaths", () => {
   test("opens a single file and makes it active", async () => {
@@ -824,6 +886,127 @@ describe("perceived responsiveness", () => {
 
     expect(settled).toBe(false);
     expect(h.state().documents.get("/w/notes.md")).toEqual({ status: "loading" });
+  });
+});
+
+/**
+ * Opening a document at a scroll position, which is what clicking a hover preview does.
+ *
+ * These need a frame loop, because the behaviour under test is an *ordering*: the target
+ * must be applied after layout, and a browser clamps `scrollTop` to the range that exists
+ * at the moment of the write. See `installFrames` and `layoutOnPaint`.
+ */
+describe("scroll targets", () => {
+  let restoreFrames: () => void;
+
+  beforeEach(() => {
+    restoreFrames = installFrames();
+  });
+
+  afterEach(() => {
+    restoreFrames();
+  });
+
+  test("opens at a requested scroll position", async () => {
+    // The whole point of the feature: the miniature reports where you had scrolled to,
+    // and the document opens there rather than at the top.
+    //
+    // This is also the regression guard. `commit` only updates the store; notifications
+    // batch into a microtask, the component renders after that, and layout happens on
+    // the following frame. Scrolling immediately after committing therefore writes into
+    // a scroller with no range and the browser clamps it to 0 — which is precisely how
+    // this shipped, opening every previewed document at the top.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    layoutOnPaint(h, 4000, "/w/notes.md");
+
+    await h.actions.navigate("/w/notes.md", "user", { scrollTop: 640 });
+    await afterLayout();
+
+    expect(h.scroll.get()).toBe(640);
+  });
+
+  test("clamps a target beyond the end of a short document", async () => {
+    // A preview offset can exceed the real document's range — the miniature caps image
+    // heights, so its content is proportionally shorter than the article's.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    layoutOnPaint(h, 200, "/w/notes.md");
+
+    await h.actions.navigate("/w/notes.md", "user", { scrollTop: 5000 });
+    await afterLayout();
+
+    expect(h.scroll.get()).toBe(200);
+  });
+
+  test("a scroll target works for a cached document", async () => {
+    // The cached path skips `loadDocument` entirely, so it's a separate ordering: the
+    // commit is synchronous and the wait for layout has to happen anyway.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    await h.actions.setActive("/w/notes.md");
+    await h.actions.setActive("/w/index.md");
+    layoutOnPaint(h, 4000, "/w/notes.md");
+
+    await h.actions.navigate("/w/notes.md", "user", { scrollTop: 300 });
+    await afterLayout();
+
+    expect(h.scroll.get()).toBe(300);
+  });
+
+  test("a scroll target survives an outgoing document that was already tall", async () => {
+    // The regression this guards, which shipped: the article element is reused between
+    // documents, so when the reservation is made it still holds the *outgoing* document
+    // at full height. Applying it eagerly then succeeds against the old range, looks
+    // satisfied, and is discarded — so the incoming document lands at the top.
+    //
+    // The tall range therefore has to still be in place at the moment `reserve` is
+    // called, which is why layout isn't collapsed up front here the way `layoutOnPaint`
+    // does it. The skeleton shrinks the range only once navigation has begun.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    // Outgoing document: tall, and the user has scrolled a long way down it.
+    h.scroll.simulateLayout(9000);
+    h.scroll.scrollTo(3000);
+
+    // The skeleton replaces it mid-navigation, collapsing the range; the new document
+    // then settles at its own height a frame later.
+    const stop = h.store.subscribe((s) => {
+      if (s.documents.get("/w/notes.md")?.status !== "loading") return;
+      stop();
+      h.scroll.simulateLayout(0);
+      layoutOnPaint(h, 4000, "/w/notes.md");
+    });
+
+    await h.actions.navigate("/w/notes.md", "user", { scrollTop: 640 });
+    await afterLayout();
+
+    expect(h.scroll.get()).toBe(640);
+  });
+
+  test("a scroll target does not disturb the recorded history position", async () => {
+    // Opening at a preview's offset is a normal forward navigation, so going back must
+    // still land where the user actually was — not at the preview's offset.
+    //
+    // Layout is signalled explicitly after each navigation: the outgoing position has to
+    // survive being captured (so the range can't start at zero), and each reservation
+    // only lands on a layout event, which is what the host's observer provides.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    h.scroll.simulateLayout(4000);
+    h.scroll.scrollTo(150);
+
+    await h.actions.navigate("/w/notes.md", "user", { scrollTop: 640 });
+    h.scroll.simulateLayout(4000);
+    await afterLayout();
+    expect(h.scroll.get()).toBe(640);
+
+    await h.actions.goBack();
+    h.scroll.simulateLayout(4000);
+    await afterLayout();
+
+    expect(h.scroll.get()).toBe(150);
   });
 });
 

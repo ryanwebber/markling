@@ -58,6 +58,7 @@ async function boot(): Promise<void> {
   const scroll: ScrollPort = {
     get: () => shell?.scrollPort.get() ?? 0,
     set: (value) => shell?.scrollPort.set(value),
+    reserve: (value) => shell?.scrollPort.reserve(value),
   };
 
   // 3. Actions — the only mutators of the store.
@@ -110,7 +111,7 @@ async function boot(): Promise<void> {
   //
   // `create` supplies dependencies as part of construction, so an element can't
   // reach the DOM unconfigured — which used to render as a silent blank pane.
-  const app = create("mk-app", { store, actions, commands });
+  const app = create("mk-app", { store, actions, commands, ipc, renderer });
   shell = app;
 
   // mk-content must be a light-DOM child of mk-app rather than rendered inside
@@ -156,11 +157,51 @@ function wireShortcuts(commands: CommandRegistry): void {
 }
 
 /**
+ * Hover previews for in-document links.
+ *
+ * Delegated at the document level rather than bound per link: links come and go with
+ * every render, so per-element listeners would need re-attaching on each one.
+ *
+ * Uses `pointerover`/`pointerout` rather than `mouseenter`/`mouseleave` because only
+ * the former bubble — which delegation requires.
+ */
+function wireLinkPreviews(app: MkApp): void {
+  document.addEventListener("pointerover", (event) => {
+    const anchor = (event.target as HTMLElement | null)?.closest("a");
+
+    // Only links inside a rendered article: sidebar rows and chrome are not documents.
+    if (!anchor || !anchor.closest(".mk-article")) return;
+
+    const href = anchor.getAttribute("href");
+    // Fragments and external links have nothing local to preview. The controller
+    // rejects them too, but skipping here avoids a pointless resolution round-trip on
+    // every hover.
+    if (!href || href.startsWith("#") || anchor.hasAttribute("data-external")) return;
+
+    app.previewLink(href, anchor.getBoundingClientRect());
+  });
+
+  document.addEventListener("pointerout", (event) => {
+    const anchor = (event.target as HTMLElement | null)?.closest("a");
+    if (!anchor || !anchor.closest(".mk-article")) return;
+    app.dismissPreviewSoon();
+  });
+
+  // A click navigates, so the card has served its purpose; leaving it up would hover
+  // over the newly-loaded document.
+  document.addEventListener("click", () => app.dismissPreview());
+
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") app.dismissPreview();
+  });
+}
+
+/**
  * Intercept clicks on rendered links.
  *
- * Navigating the webview away from the app is unrecoverable — there's no back
- * button — so every link goes through `followLink`, which resolves it against the
- * open roots and decides: navigate in place, prompt, or hand to the OS.
+ * Navigating the webview away from the app is unrecoverable — there's no back button —
+ * so every link goes through `followLink`, which resolves it against the open roots and
+ * decides: navigate in place, prompt, or hand to the OS.
  */
 function wireLinks(actions: SessionActions): void {
   document.addEventListener("click", (event) => {
@@ -244,6 +285,7 @@ function wireInput(
   commands: CommandRegistry,
 ): void {
   wireLinks(actions);
+  wireLinkPreviews(app);
   wireDragAffordance(app);
   wireShortcuts(commands);
 }

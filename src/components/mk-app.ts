@@ -17,11 +17,17 @@
 import { LitElement, css, html, nothing, type TemplateResult } from "lit";
 import { customElement, state } from "lit/decorators.js";
 
-import { showContextMenu } from "../bridge/ipc.ts";
+import { showContextMenu, type Ipc } from "../bridge/ipc.ts";
+import type { MarkdownRenderer } from "../markdown/renderer.ts";
 import { arrayEquals, StoreController } from "../state/controller.ts";
 import type { PathTarget } from "../state/app-commands.ts";
 import type { CommandRegistry } from "../state/commands.ts";
 import { EMPTY_FIND, FindController, type FindState } from "../state/find.ts";
+import {
+  createPreviewController,
+  type PreviewController,
+  type PreviewState,
+} from "../state/preview.ts";
 import type { Row } from "../state/selectors.ts";
 import {
   activeName,
@@ -44,6 +50,7 @@ import "./mk-find-bar.ts";
 import "./mk-theme-picker.ts";
 import type { ThemeEntry } from "./mk-theme-picker.ts";
 import "./mk-palette.ts";
+import "./mk-preview-card.ts";
 import type { PaletteItem } from "./mk-palette.ts";
 import "./mk-modal.ts";
 import "./mk-sidebar.ts";
@@ -53,6 +60,8 @@ export interface AppDeps {
   store: Store<Session>;
   actions: SessionActions;
   commands: CommandRegistry;
+  ipc: Ipc;
+  renderer: MarkdownRenderer;
 }
 
 /**
@@ -269,6 +278,31 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
   @state()
   private accessor findOpen = false;
 
+  /** Current hover preview, or null when nothing is shown. */
+  @state()
+  private accessor preview: Exclude<PreviewState, { status: "none" }> | null = null;
+
+  /**
+   * Owns hover timing, resolution, and the preview cache.
+   *
+   * Created in `configure` because it needs the store and the renderer.
+   */
+  #previews?: PreviewController;
+
+  /** Last-seen revision per document, for invalidating stale previews. */
+  #previewRevisions = new Map<string, number>();
+
+  /**
+   * A scroll position waiting for content tall enough to hold it, or null.
+   *
+   * Held rather than applied because a browser clamps `scrollTop` to the range that
+   * exists at the time of the write — see `ScrollPort.reserve`.
+   */
+  #reserved: number | null = null;
+
+  /** Watches the article for the layout pass that makes `#reserved` reachable. */
+  #reservationObserver?: ResizeObserver;
+
   @state()
   private accessor findState: FindState = EMPTY_FIND;
 
@@ -300,10 +334,53 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
    * The store is created in `main.ts`, not a module singleton, so a second window
    * would just be a second `mk-app` with its own store — no refactor.
    */
-  configure({ store, actions, commands }: AppDeps): void {
+  configure({ store, actions, commands, ipc, renderer }: AppDeps): void {
     this.#store = store;
     this.#actions = actions;
     this.#commands = commands;
+
+    this.#previews = createPreviewController({
+      ipc,
+      renderer,
+      currentPath: () => store.state.activePath,
+      roots: () => store.state.roots.map((r) => r.path),
+      onChange: (state) => {
+        this.preview = state.status === "none" ? null : state;
+      },
+    });
+
+    // Drop a cached preview when the document behind it is re-read.
+    //
+    // The watcher drives `reloadDocument`, which bumps `revision` — so tracking
+    // revisions catches an external edit without the preview controller needing to know
+    // about file events, and without the session needing to know previews exist.
+    store.subscribe((s) => {
+      for (const [path, doc] of s.documents) {
+        if (doc.status !== "loaded") continue;
+        if (this.#previewRevisions.get(path) === doc.revision) continue;
+        this.#previewRevisions.set(path, doc.revision);
+        this.#previews?.invalidate(path);
+      }
+    });
+
+    // Arm and retry a pending scroll reservation whenever content changes.
+    //
+    // `mk-content` is a separate reactive host, so this element's `updated()` does *not*
+    // run when only the article changes — which is exactly when a reservation becomes
+    // applicable. A store subscription is the one place that sees every commit.
+    //
+    // The `ResizeObserver` remains the mechanism that matters: it fires on the layout pass
+    // that creates the scroll range, before paint, which is what makes the position land
+    // without a visible jump. This subscription exists to *install* it once an article is
+    // mounted, and to cover the one case a resize can't signal — a document that happens
+    // to render at exactly the previous height, where the retry is deferred a frame
+    // because the DOM hasn't been written yet at subscription time.
+    store.subscribe(() => {
+      if (this.#reserved === null) return;
+      if (!this.#reservationObserver) this.#watchForReservation();
+      requestAnimationFrame(() => this.#applyReservation());
+    });
+
 
     this.#rows = new StoreController(this, store, visibleRows, arrayEquals);
     this.#sidebar = new StoreController(this, store, sidebarVisible);
@@ -331,14 +408,88 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
     return {
       get: () => this.#scroller?.scrollTop ?? 0,
       set: (value) => {
+        // An explicit write wins over any reservation still waiting for content.
+        this.#reserved = null;
+        this.#stopReservation();
         const scroller = this.#scroller;
         if (scroller) scroller.scrollTop = value;
+      },
+      reserve: (value) => {
+        this.#reserved = value;
+        this.#watchForReservation();
       },
     };
   }
 
   get #scroller(): HTMLElement | null {
     return this.renderRoot?.querySelector<HTMLElement>(".main") ?? null;
+  }
+
+  /**
+   * Apply a reserved position the moment the content can hold it.
+   *
+   * There is no event for "the article has been laid out", and a `ResizeObserver` on the
+   * article is the closest thing: it fires on the layout pass that gives the element its
+   * height, which is the same pass that creates the scroll range — early enough to set
+   * `scrollTop` before that pass is painted, so the content's first visible frame is
+   * already at the right offset. Waiting a frame and then setting paints the top of the
+   * document first, which is the jump this exists to avoid.
+   *
+   * Three things make this subtler than it looks, and getting any of them wrong puts the
+   * document back at the top:
+   *
+   *   - **The article element is not replaced between documents.** `mk-content` reuses it
+   *     and swaps its children, so when a reservation is made it is still the *outgoing*
+   *     document at full height.
+   *   - **`observe()` fires an immediate callback.** That lands a whole frame before the
+   *     content is committed, while the skeleton is on screen. Applied then, the write
+   *     could succeed against the old range, look satisfied, and be torn down before the
+   *     real content ever arrived.
+   *   - **A shrink is also a resize.** The skeleton is shorter than most documents, so
+   *     the observer fires on the way down too.
+   *
+   * All three are handled by refusing to apply until the active document is actually
+   * `loaded`, and by treating a clamped write — one that lands short of the target — as
+   * "not yet" rather than as success.
+   */
+  #applyReservation(): void {
+    const target = this.#reserved;
+    if (target === null) return;
+
+    // Still showing a skeleton or an error: whatever height the article has now says
+    // nothing about the document being navigated to.
+    const path = this.#store.state.activePath;
+    const doc = path === null ? null : this.#store.state.documents.get(path);
+    if (doc?.status !== "loaded") return;
+
+    const scroller = this.#scroller;
+    if (!scroller) return;
+
+    scroller.scrollTop = target;
+
+    // Satisfied only once the scroller actually *reached* the target. The browser clamps
+    // the write, so falling short means the content isn't tall enough yet — more of it is
+    // still arriving under progressive rendering, and a later chunk will get us there.
+    if (Math.abs(scroller.scrollTop - target) < 1) {
+      this.#reserved = null;
+      this.#stopReservation();
+    }
+  }
+
+  #watchForReservation(): void {
+    const article = this.#article;
+    // No article mounted yet: the reservation stays pending, and the store subscription
+    // in `configure` re-arms it once content exists.
+    if (!article || typeof ResizeObserver !== "function") return;
+
+    this.#stopReservation();
+    this.#reservationObserver = new ResizeObserver(() => this.#applyReservation());
+    this.#reservationObserver.observe(article);
+  }
+
+  #stopReservation(): void {
+    this.#reservationObserver?.disconnect();
+    this.#reservationObserver = undefined;
   }
 
   override connectedCallback(): void {
@@ -373,6 +524,7 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
     this.removeEventListener("mk-go-back", this.#onGoBack);
     this.removeEventListener("mk-go-forward", this.#onGoForward);
     window.removeEventListener("pointerdown", this.#onWindowPointerDown, true);
+    this.#stopReservation();
   }
 
   /** Show a drop affordance. Tauri delivers the actual paths via its own event. */
@@ -392,6 +544,25 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
       return;
     }
     this.findOpen = true;
+  }
+
+  /** Pointer rested on a link. Starts the hover-intent timer. */
+  previewLink(href: string, rect: DOMRect): void {
+    this.#previews?.enter(href, {
+      left: rect.left,
+      top: rect.top,
+      right: rect.right,
+      bottom: rect.bottom,
+    });
+  }
+
+  /** Pointer left a link. Dismisses after a grace period, so the card is reachable. */
+  dismissPreviewSoon(): void {
+    this.#previews?.leave();
+  }
+
+  dismissPreview(): void {
+    this.#previews?.dismiss();
   }
 
   closeFind(): void {
@@ -526,6 +697,17 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
         ? html`<div class="drop-hint">Drop markdown files or a folder</div>`
         : nothing}
 
+      ${this.preview
+        ? html`
+            <mk-preview-card
+              .preview=${this.preview}
+              @mk-preview-keep=${() => this.#previews?.keep()}
+              @mk-preview-leave=${() => this.#previews?.leave()}
+              @mk-preview-open=${this.#onPreviewOpen}
+            ></mk-preview-card>
+          `
+        : nothing}
+
       ${this.themePanel
         ? html`
             <div
@@ -652,6 +834,21 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
 
   #onCloseRoot = (event: CustomEvent<{ path: string }>): void => {
     void this.#actions.closeRoot(event.detail.path);
+  };
+
+  /**
+   * Open a previewed document at the position reached inside the miniature.
+   *
+   * The card converts its own scroll offset out of preview scale, so this receives a
+   * position in the real document's coordinate space.
+   */
+  #onPreviewOpen = (
+    event: CustomEvent<{ path: string; scrollTop: number }>,
+  ): void => {
+    this.#previews?.dismiss();
+    void this.#actions.navigate(event.detail.path, "user", {
+      scrollTop: event.detail.scrollTop,
+    });
   };
 
   #onToggleSidebar = (): void => {
