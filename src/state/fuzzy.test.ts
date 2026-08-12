@@ -147,6 +147,77 @@ describe("rankBy tiebreak", () => {
   });
 });
 
+describe("groupBy", () => {
+  interface Row {
+    kind: "file" | "command";
+    label: string;
+    depth: number;
+  }
+
+  const file = (label: string, depth = 0): Row => ({ kind: "file", label, depth });
+  const command = (label: string): Row => ({ kind: "command", label, depth: 0 });
+
+  const opts = {
+    primary: (r: Row) => r.label,
+    groupBy: (r: Row) => (r.kind === "command" ? 1 : 0),
+    rankBy: (r: Row) => r.depth,
+  };
+
+  test("keeps groups in blocks rather than interleaved", () => {
+    // The motivating bug: commands rank as depth 0, so without grouping one landed
+    // *between* a root-level file and a nested one — which is what made the two kinds
+    // hard to tell apart at a glance.
+    const items = [file("root.md"), file("nested.md", 1), command("Open Folder")];
+
+    expect(rank(items, "", opts).map((r) => r.item.label)).toEqual([
+      "root.md",
+      "nested.md",
+      "Open Folder",
+    ]);
+  });
+
+  test("still applies the tiebreak within a group", () => {
+    // Grouping is coarse; depth ordering must survive inside each block.
+    const items = [file("deep.md", 2), file("top.md", 0), file("mid.md", 1)];
+
+    expect(rank(items, "", opts).map((r) => r.item.label)).toEqual([
+      "top.md",
+      "mid.md",
+      "deep.md",
+    ]);
+  });
+
+  test("groups without a tiebreak", () => {
+    // `rankBy` is optional, so grouping must not depend on it.
+    const items = [command("B"), file("a.md"), command("A")];
+
+    expect(
+      rank(items, "", { primary: opts.primary, groupBy: opts.groupBy }).map(
+        (r) => r.item.label,
+      ),
+    ).toEqual(["a.md", "B", "A"]);
+  });
+
+  test("does not group a filtered list", () => {
+    // Once a query is typed, relevance is what's being asked about. Forcing commands
+    // below every file would bury an exact command match under weak filename ones.
+    const items = [file("openness.md"), command("Open Folder…")];
+
+    const ranked = rank(items, "open folder", opts);
+
+    expect(ranked[0].item.label).toBe("Open Folder…");
+  });
+
+  test("is unaffected by the order items arrive in", () => {
+    const items = [command("Run"), file("a.md")];
+
+    expect(rank(items, "", opts).map((r) => r.item.kind)).toEqual([
+      "file",
+      "command",
+    ]);
+  });
+});
+
 describe("rank", () => {
   const files = [
     "/w/index.md",

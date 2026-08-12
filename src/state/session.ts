@@ -15,6 +15,7 @@ import type { Ipc } from "../bridge/ipc.ts";
 import type { WorkspaceProvider } from "../bridge/workspace.ts";
 import {
   asIpcError,
+  clampContentWidth,
   DEFAULT_SETTINGS,
   type IpcError,
   type Settings,
@@ -53,6 +54,15 @@ export type DocumentState =
       html: string;
       /** Bumped on reload; `mk-content` keys its render on it. */
       revision: number;
+      /**
+       * Last-modified time in epoch millis, or null when unavailable.
+       *
+       * Carried on the document rather than derived on demand: it comes back with the
+       * read that produced this content, so it describes *this* revision. Fetching it
+       * separately would let the two drift — showing a timestamp newer than the text
+       * on screen.
+       */
+      modified: number | null;
       /**
        * False while later chunks are still rendering.
        *
@@ -146,6 +156,13 @@ export interface SessionDeps {
   applyStylesheet(css: string): void;
   /** Applies theme CSS, in a layer *below* the user stylesheet. */
   applyTheme?(css: string): void;
+  /**
+   * Applies the article width, or clears the override for null.
+   *
+   * Injected for the same reason as the stylesheet appliers: this sets a custom
+   * property on the document root, and `session.ts` must stay runnable in node.
+   */
+  applyContentWidth?(rem: number | null): void;
   /** Defaults to a no-op; the shell installs a real one on mount. */
   scroll?: ScrollPort;
   /**
@@ -216,10 +233,28 @@ export interface SessionActions {
   editActiveDocument(): Promise<void>;
   /** Show a path in the OS file manager (Finder, Explorer, …). */
   revealInFileManager(path: string): Promise<void>;
+  /** Reveal the plugins folder, seeding it if absent. */
+  revealPluginsDir(): Promise<void>;
   /** Load persisted preferences and available themes, then apply the theme. */
   loadPreferences(): Promise<void>;
   /** Switch theme (or clear it with null) and persist the choice. */
   setTheme(name: string | null): Promise<void>;
+  /**
+   * Set the article width in `rem`, or clear the override with null.
+   *
+   * Applied immediately and persisted afterwards, because this is driven by a drag:
+   * the width must track the pointer, and waiting on a disk write per frame would
+   * make it lag. `persist: false` is how a drag-in-progress avoids writing settings
+   * on every pointer move — the caller writes once on release.
+   */
+  setContentWidth(rem: number | null, options?: { persist?: boolean }): Promise<void>;
+  /**
+   * Show a transient message.
+   *
+   * Exists for boot-time reporting (a plugin that failed to load), where there is no action
+   * of its own to own the message. Actions set `notice` directly instead.
+   */
+  notify(message: string): void;
   dismissNotice(): void;
   /** Wires native events to the actions above. */
   listen(events: EventBridge): Promise<() => void>;
@@ -248,6 +283,7 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
     renderer,
     applyStylesheet,
     applyTheme,
+    applyContentWidth,
     scroll = nullScrollPort,
     openExternal,
   } = deps;
@@ -335,13 +371,13 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
           { path },
           (chunk, info) => {
             html += chunk;
-            commit(path, doc.text, html, revision, info.last);
+            commit(path, doc.text, html, revision, info.last, doc.modified);
           },
           controller.signal,
         );
       } else {
         const html = await renderer.render(doc.text, { path });
-        commit(path, doc.text, html, revision, true);
+        commit(path, doc.text, html, revision, true, doc.modified);
       }
     } catch (err) {
       if (controller.signal.aborted) return;
@@ -375,6 +411,7 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
     html: string,
     revision: number,
     complete: boolean,
+    modified: number | null,
   ): void {
     store.update((s) =>
       s.documents.has(path)
@@ -385,6 +422,7 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
               text,
               html,
               revision,
+              modified,
               complete,
             }),
           }
@@ -596,6 +634,10 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
       // update genuinely replaces the entry and the placeholder renders.
       const cachedHtml = isCached ? cached.html : null;
       const cachedText = isCached ? cached.text : null;
+      // Carried across with the content it belongs to. Dropping it would blank the
+      // timestamp on every revisit, which reads as the metadata being unavailable
+      // rather than merely un-refetched.
+      const cachedModified = isCached ? cached.modified : null;
 
       store.update((s) => ({
         ...s,
@@ -645,7 +687,7 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
 
       if (cachedHtml !== null && cachedText !== null) {
         // Restore from cache rather than re-reading and re-rendering.
-        commit(path, cachedText, cachedHtml, revision, true);
+        commit(path, cachedText, cachedHtml, revision, true, cachedModified);
       } else {
         await loadDocument(path, revision);
       }
@@ -857,6 +899,17 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
       }
     },
 
+    async revealPluginsDir() {
+      try {
+        // Rust seeds the folder and returns its path; revealing is the same mechanism as
+        // any other path, so this composes rather than adding a second reveal command.
+        const dir = await ipc.revealPluginsDir();
+        await ipc.revealInFileManager(dir);
+      } catch (err) {
+        store.update((s) => ({ ...s, notice: asIpcError(err).message }));
+      }
+    },
+
     async loadPreferences() {
       // Themes and settings load together: the stored theme name is meaningless
       // without the list to validate it against.
@@ -872,13 +925,52 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
           ? settings.theme
           : null;
 
+      // Clamped here as well as in Rust. Rust owns the file, but the settings object
+      // also arrives from `mock.ts` in the browser dev loop, and a width that only
+      // some builds sanitize is a difference that would surface as a bug report.
+      const width =
+        settings.contentWidth === null || settings.contentWidth === undefined
+          ? null
+          : clampContentWidth(settings.contentWidth);
+
       store.update((s) => ({
         ...s,
-        settings: { ...settings, theme: valid },
+        settings: { ...settings, theme: valid, contentWidth: width },
         themes,
       }));
 
+      // Before the theme, deliberately. Both can set the width, and applying the
+      // user's explicit choice last means a theme's `--mk-content-width` doesn't
+      // override the value they dragged to.
+      if (width !== null) applyContentWidth?.(width);
+
       if (valid !== null) await applyThemeByName(valid);
+    },
+
+    async setContentWidth(rem, options) {
+      const width = rem === null ? null : clampContentWidth(rem);
+
+      // Applied first, always. This runs per pointer-move during a drag, so the
+      // visible width must not wait on a store notification or a disk write.
+      applyContentWidth?.(width);
+
+      store.update((s) =>
+        s.settings.contentWidth === width
+          ? s
+          : { ...s, settings: { ...s.settings, contentWidth: width } },
+      );
+
+      // Skipped mid-drag: a write per frame would hammer the disk for values the
+      // user is passing through rather than choosing.
+      if (options?.persist === false) return;
+
+      try {
+        await ipc.writeSettings(store.state.settings);
+      } catch (err) {
+        // The width is already applied; failing to persist is worth reporting but
+        // shouldn't snap the article back to a width the user just left.
+        store.update((s) => ({ ...s, notice: asIpcError(err).message }));
+      }
     },
 
     async setTheme(name) {
@@ -898,6 +990,10 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
       }
 
       await syncWatches();
+    },
+
+    notify(message) {
+      store.update((s) => ({ ...s, notice: message }));
     },
 
     dismissNotice() {

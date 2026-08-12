@@ -27,7 +27,14 @@ import { yieldToMain, yieldToPaint } from "../scheduling.ts";
 
 /** The slice of DOMPurify we depend on. */
 export interface Sanitizer {
-  sanitize(dirty: string, config?: Record<string, unknown>): string;
+  /**
+   * Sanitize markup, or an existing node when `IN_PLACE` is set.
+   *
+   * The node overload is what plugin output uses: serializing and re-parsing costs three
+   * passes over the same markup, and measured ~2x slower. Returns a string in the markup
+   * case, so callers of the node form ignore the result and use their own node.
+   */
+  sanitize(dirty: string | Element, config?: Record<string, unknown>): string;
   addHook(entryPoint: string, hook: (node: Element) => void): unknown;
 }
 
@@ -45,6 +52,14 @@ export interface MarkedRendererOptions {
   sanitizer?: Sanitizer;
   /** Defaults to identity, which is correct in a plain browser dev loop. */
   resolveAsset?: AssetResolver;
+  /**
+   * Post-render pass over the mounted article, if plugins are in use.
+   *
+   * Injected rather than constructed here: plugin mounting needs a live DOM, and this module
+   * must stay usable in node. Omitting it leaves `enhance` undefined, which `mk-content`
+   * already treats as "nothing to do".
+   */
+  enhance?(root: HTMLElement, context: RenderContext): Promise<void>;
 }
 
 export const SANITIZE_CONFIG: Record<string, unknown> = {
@@ -236,6 +251,10 @@ export function createMarkedRenderer(
         onChunk(renderOne(pending), { index, last: true });
       }
     },
+
+    // Present only when a host was injected, so `mk-content` skips the pass entirely in a
+    // plugin-free build rather than calling into a no-op.
+    ...(options.enhance ? { enhance: options.enhance } : {}),
   };
 }
 

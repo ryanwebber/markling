@@ -14,6 +14,8 @@
  * second window a matter of calling this twice.
  */
 
+import createDOMPurify from "dompurify";
+
 import type { MkApp } from "./components/mk-app.ts";
 import { create } from "./components/configurable.ts";
 import "./components/mk-app.ts";
@@ -23,8 +25,15 @@ import { createTauriEvents } from "./bridge/events.ts";
 import { createTauriIpc, isTauri, resolveAssetUrl } from "./bridge/ipc.ts";
 import { createMockEvents, createMockIpc } from "./bridge/mock.ts";
 import { createRustWorkspace } from "./bridge/workspace.ts";
-import { createMarkedRenderer } from "./markdown/marked-renderer.ts";
+import {
+  createMarkedRenderer,
+  type Sanitizer,
+} from "./markdown/marked-renderer.ts";
 import { elementIdForFragment } from "./markdown/slug.ts";
+import { createPluginHost } from "./plugins/host.ts";
+import { loadUserPlugins } from "./plugins/loader.ts";
+import { createMermaidPlugin } from "./plugins/mermaid.ts";
+import { createPluginRegistry } from "./plugins/registry.ts";
 import { createCommands } from "./state/app-commands.ts";
 import { createCommandRegistry, type CommandRegistry } from "./state/commands.ts";
 import {
@@ -35,7 +44,12 @@ import {
   type SessionActions,
 } from "./state/session.ts";
 import { createStore } from "./state/store.ts";
-import { applyTheme, applyUserStylesheet } from "./theme/stylesheet.ts";
+import { readPluginTheme } from "./theme/plugin-theme.ts";
+import {
+  applyContentWidth,
+  applyTheme,
+  applyUserStylesheet,
+} from "./theme/stylesheet.ts";
 
 import "./styles/tokens.css";
 import "./styles/reset.css";
@@ -62,10 +76,41 @@ async function boot(): Promise<void> {
   };
 
   // 3. Actions — the only mutators of the store.
+  //
+  // Plugins are wired in here as an `enhance` pass. They run after the article is mounted
+  // and painted, so a heavy diagram can't delay the document appearing — and each renders
+  // into its own shadow root, so a failing one can't disturb the page.
+  //
+  // Built-ins register *before* user plugins load, so a dropped-in file can't silently take
+  // over a language the app already handles: the registry keeps the first claim on a fence.
+  const plugins = createPluginRegistry();
+  plugins.register(createMermaidPlugin());
+
+  const pluginHost = createPluginHost({
+    registry: plugins,
+    // A dedicated instance: `addHook` mutates, and the article's renderer installs hooks of
+    // its own that must not apply to plugin output.
+    sanitizer: createDOMPurify(window) as unknown as Sanitizer,
+    readTheme: readPluginTheme,
+  });
+
+  // One controller per document, aborted when another render starts. Diagram layout is the
+  // slowest thing in the app, so clicking through five documents must not leave five sets of
+  // diagrams laying out for content nobody is looking at.
+  let enhancing: AbortController | null = null;
+
   const renderer = createMarkedRenderer({
     // Under a strict CSP a bare file:// URL is blocked, so local images render
     // as nothing without this conversion.
     resolveAsset: tauri ? resolveAssetUrl : undefined,
+    enhance: async (root, context) => {
+      enhancing?.abort();
+      enhancing = new AbortController();
+      await pluginHost.enhance(root, {
+        path: context.path,
+        signal: enhancing.signal,
+      });
+    },
   });
 
   const actions = createSessionActions({
@@ -75,6 +120,7 @@ async function boot(): Promise<void> {
     renderer,
     applyStylesheet: applyUserStylesheet,
     applyTheme,
+    applyContentWidth,
     scroll,
     openExternal: async (href) => {
       if (tauri) {
@@ -129,6 +175,32 @@ async function boot(): Promise<void> {
   // Preferences and themes. After the stylesheet so the theme layer is already
   // ordered beneath the user layer when a theme is applied.
   await actions.loadPreferences();
+
+  // 6b. User plugins.
+  //
+  // After the shell is mounted, so evaluating them can't delay first paint — and after
+  // `loadPreferences`, so a plugin reading theme tokens during a later render sees the
+  // active theme rather than the default one.
+  //
+  // Before opening a document, though: a plugin registered *after* the first `enhance` pass
+  // wouldn't run until the next navigation, which reads as the plugin not working.
+  //
+  // Never throws. A plugins folder is exactly where half-finished files live, so failures
+  // are surfaced as a notice and the app carries on.
+  const pluginResult = await loadUserPlugins({ ipc, registry: plugins });
+  if (pluginResult.failed.length > 0) {
+    for (const failure of pluginResult.failed) {
+      console.error(`[markling] plugin "${failure.name}": ${failure.reason}`);
+    }
+    // Surfaced in the UI as well as the console: a plugin silently not loading is the single
+    // most confusing failure this feature can have.
+    const names = pluginResult.failed.map((f) => f.name).join(", ");
+    actions.notify(
+      pluginResult.failed.length === 1
+        ? `Plugin ${names} failed to load — see the console for details`
+        : `${pluginResult.failed.length} plugins failed to load: ${names}`,
+    );
+  }
 
   // 7. Open whatever this window is for.
   //

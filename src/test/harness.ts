@@ -123,6 +123,13 @@ export interface Harness {
   appliedCss: string[];
   /** Every css string handed to the theme layer, in order. */
   appliedTheme: string[];
+  /**
+   * Every article width applied, in order.
+   *
+   * Order matters as much as the values: the width and a theme can both set
+   * `--mk-content-width`, so which was applied last is the assertion.
+   */
+  appliedWidth: (number | null)[];
   state(): Session;
   /**
    * Let the store's microtask-batched notifications flush.
@@ -164,6 +171,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
   const scroll = createFakeScroll();
   const appliedCss: string[] = [];
   const appliedTheme: string[] = [];
+  const appliedWidth: (number | null)[] = [];
 
   const actions = createSessionActions({
     store,
@@ -176,6 +184,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     // That injection is why session tests can run in node at all.
     applyStylesheet: (css) => appliedCss.push(css),
     applyTheme: (css) => appliedTheme.push(css),
+    applyContentWidth: (rem) => appliedWidth.push(rem),
   });
 
   return {
@@ -188,6 +197,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     scroll,
     appliedCss,
     appliedTheme,
+    appliedWidth,
     state: () => store.state,
     flush: () => new Promise<void>((resolve) => queueMicrotask(resolve)),
   };

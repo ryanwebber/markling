@@ -16,6 +16,7 @@ import {
   type Document,
   type FolderTree,
   type PathKind,
+  type PluginInfo,
   type Resolved,
   type Settings,
   type Stylesheet,
@@ -40,6 +41,12 @@ export interface Ipc {
   revealInFileManager(path: string): Promise<void>;
   listThemes(): Promise<ThemeInfo[]>;
   readTheme(name: string): Promise<Stylesheet>;
+  /** User plugin files in the config dir. Seeds an example on first call. */
+  listPlugins(): Promise<PluginInfo[]>;
+  /** One plugin's source text, by filename. */
+  readPlugin(name: string): Promise<string>;
+  /** Reveal the plugins folder, so the feature is findable at all. */
+  revealPluginsDir(): Promise<string>;
   readSettings(): Promise<Settings>;
   writeSettings(settings: Settings): Promise<void>;
   takeLaunchPaths(): Promise<string[]>;
@@ -96,6 +103,12 @@ export function createTauriIpc(): Ipc {
     listThemes: () => call(() => invoke<ThemeInfo[]>("list_themes")),
 
     readTheme: (name) => call(() => invoke<Stylesheet>("read_theme", { name })),
+
+    listPlugins: () => call(() => invoke<PluginInfo[]>("list_plugins")),
+
+    readPlugin: (name) => call(() => invoke<string>("read_plugin", { name })),
+
+    revealPluginsDir: () => call(() => invoke<string>("reveal_plugins_dir")),
 
     readSettings: () => call(() => invoke<Settings>("read_settings")),
 

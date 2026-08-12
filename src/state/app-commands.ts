@@ -30,6 +30,7 @@ export const COMMAND_IDS = {
   toggleSidebar: "view.toggleSidebar",
   editDocument: "document.edit",
   editStylesheet: "theme.editStylesheet",
+  revealPlugins: "plugins.reveal",
   copyPath: "path.copy",
   copyRelativePath: "path.copyRelative",
   revealInFileManager: "path.reveal",
@@ -144,6 +145,14 @@ export function createCommands(deps: CommandDeps): Command<never>[] {
       // and the toolbar slot it used to occupy now edits the document.
       surfaces: ["palette"],
       run: () => actions.editStylesheet(),
+    },
+    {
+      id: COMMAND_IDS.revealPlugins,
+      label: "Open Plugins Folder",
+      // The only way most users will find the folder at all. Seeds the example on first
+      // call, so the folder always exists and documents itself.
+      surfaces: ["palette"],
+      run: () => actions.revealPluginsDir(),
     },
 
     pathCommand({

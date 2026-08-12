@@ -28,6 +28,15 @@ export interface Document {
   name: string;
   text: string;
   size: number;
+  /**
+   * Last-modified time, as epoch milliseconds, or null when the filesystem
+   * doesn't report one.
+   *
+   * Nullable rather than defaulted: substituting "now" would render as a document
+   * edited this second, so the UI omits the timestamp instead of stating something
+   * false.
+   */
+  modified: number | null;
 }
 
 export interface Stylesheet {
@@ -46,18 +55,59 @@ export interface ThemeInfo {
 }
 
 /**
+ * A user plugin file on disk.
+ *
+ * Source is deliberately absent: listing the folder shouldn't read every file, and the
+ * loader fetches sources one at a time so a single unreadable plugin doesn't fail the batch.
+ */
+export interface PluginInfo {
+  /** Filename, which is the identifier `readPlugin` takes. */
+  name: string;
+  path: string;
+}
+
+/**
  * Persisted preferences. Deliberately *not* the open-file session — that stays
  * in memory by design.
  */
 export interface Settings {
   theme: string | null;
   editorCommand: string | null;
+  /**
+   * Article width in `rem`, or null for the token default.
+   *
+   * Persisted because a width you have to re-drag on every launch is worse than
+   * not having the handle: the whole value is in setting it once. Null rather than
+   * a number default so `--mk-content-width` stays the single source of truth for
+   * the unset case — including when a theme overrides it.
+   */
+  contentWidth: number | null;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: null,
   editorCommand: null,
+  contentWidth: null,
 };
+
+/**
+ * Bounds for the draggable article width, in `rem`.
+ *
+ * Both ends are real failure modes rather than defensive padding. Below the
+ * minimum, code blocks and tables overflow on every document; above the maximum,
+ * line length passes the point where the eye loses its place returning to the left
+ * margin — which is the reason a measure is capped at all.
+ *
+ * Shared with Rust's clamp (see `settings.rs`): a hand-edited settings file gets
+ * the same treatment as a drag, so the app can't be started in an unusable state.
+ */
+export const CONTENT_WIDTH_MIN = 24;
+export const CONTENT_WIDTH_MAX = 90;
+
+/** Clamp a width to the usable range. */
+export function clampContentWidth(rem: number): number {
+  return Math.min(CONTENT_WIDTH_MAX, Math.max(CONTENT_WIDTH_MIN, rem));
+}
 
 /**
  * A node in a pruned markdown tree.

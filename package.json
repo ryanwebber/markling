@@ -20,7 +20,8 @@
     "@tauri-apps/plugin-opener": "^2",
     "dompurify": "^3.4.13",
     "lit": "^3.3.3",
-    "marked": "^18.0.9"
+    "marked": "^18.0.9",
+    "mermaid": "^11.16.1"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",

@@ -19,6 +19,27 @@ pub struct Document {
     /// Bytes on disk. The frontend shows this in the error state for files it
     /// refuses to render, which is more useful than "too large".
     pub size: u64,
+    /// Last-modified time, as epoch milliseconds.
+    ///
+    /// `None` rather than a fallback: not every filesystem records mtime, and a
+    /// substituted "now" would read as a document edited this second. The UI omits
+    /// the line entirely instead of stating something false.
+    pub modified: Option<i64>,
+}
+
+/// Read mtime as epoch milliseconds.
+///
+/// `None` covers both filesystems that don't record it and timestamps before 1970,
+/// which `duration_since` reports as an error. Neither is worth special-casing: both
+/// mean "we can't say when this changed".
+fn modified_millis(meta: &std::fs::Metadata) -> Option<i64> {
+    let millis = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis();
+    i64::try_from(millis).ok()
 }
 
 /// Refuse absurd files rather than hanging the webview on a 500 MB single-line
@@ -56,6 +77,7 @@ pub fn read(path: &Path) -> Result<Document> {
         name: paths::display_name(path),
         text,
         size,
+        modified: modified_millis(&meta),
     })
 }
 
@@ -93,6 +115,7 @@ pub fn read_head(path: String, max_bytes: usize) -> Result<Document> {
         name: paths::display_name(&path),
         text,
         size: meta.len(),
+        modified: modified_millis(&meta),
     })
 }
 
@@ -174,6 +197,52 @@ mod tests {
         let file = dir.write("a.md", "no trailing newline");
 
         assert_eq!(read(&file).expect("read failed").text, "no trailing newline");
+    }
+
+    #[test]
+    fn reports_a_modification_time() {
+        // The UI shows this, so a file just written must carry a plausible mtime
+        // rather than None — which would silently hide the timestamp for every
+        // document on a platform where this went wrong.
+        let dir = TempDir::new("mtime");
+        let file = dir.write("a.md", "# Notes\n");
+
+        let modified = read(&file).expect("read failed").modified;
+
+        let millis = modified.expect("expected an mtime for a file just written");
+        // Sanity bounds rather than an exact value: any real clock puts a
+        // just-created file after 2020 and before 2100.
+        assert!(millis > 1_577_836_800_000, "got {millis}");
+        assert!(millis < 4_102_444_800_000, "got {millis}");
+    }
+
+    #[test]
+    fn a_later_write_reports_a_later_mtime() {
+        // Ordering is what the feature depends on — an absolute value that never
+        // advances would render as a document that's never edited.
+        let dir = TempDir::new("mtime-order");
+        let file = dir.write("a.md", "first");
+        let first = read(&file).expect("read failed").modified.expect("no mtime");
+
+        // Filesystem timestamp granularity can be coarse enough that two writes in
+        // the same instant are indistinguishable, so this asserts non-regression
+        // rather than a strict increase.
+        std::fs::write(&file, "second and rather longer").expect("write failed");
+        let second = read(&file).expect("read failed").modified.expect("no mtime");
+
+        assert!(second >= first, "{second} went backwards from {first}");
+    }
+
+    #[test]
+    fn read_head_reports_a_modification_time() {
+        // Previews use `read_head`, and the same document shape is returned — so a
+        // missing mtime here would be a hole only the preview path shows.
+        let dir = TempDir::new("mtime-head");
+        let file = dir.write("a.md", "# Notes\n");
+
+        let doc = read_head(file.to_string_lossy().into_owned(), 4096).expect("read failed");
+
+        assert!(doc.modified.is_some());
     }
 
     #[test]

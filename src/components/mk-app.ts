@@ -31,6 +31,7 @@ import {
 import type { Row } from "../state/selectors.ts";
 import {
   activeName,
+  activeModified,
   fileCandidates,
   anyTruncated,
   canGoBack,
@@ -43,6 +44,7 @@ import type { ScrollPort, SessionActions, Session } from "../state/session.ts";
 import type { Store } from "../state/store.ts";
 import { chromeBase } from "../styles/chrome.ts";
 import type { Configurable } from "./configurable.ts";
+import { gripPosition } from "./handle-position.ts";
 
 import "./mk-content.ts";
 import "./mk-empty-state.ts";
@@ -54,7 +56,9 @@ import "./mk-preview-card.ts";
 import type { PaletteItem } from "./mk-palette.ts";
 import "./mk-modal.ts";
 import "./mk-sidebar.ts";
+import "./mk-timestamp.ts";
 import "./mk-titlebar.ts";
+import "./mk-width-handle.ts";
 
 export interface AppDeps {
   store: Store<Session>;
@@ -69,6 +73,16 @@ export interface AppDeps {
  * appears. Roughly "a couple of screens" — deliberately approximate.
  */
 const TO_TOP_HEIGHT_RATIO = 2;
+
+/**
+ * Fallback article width in `rem`, matching `--mk-content-width` in tokens.css.
+ *
+ * Only reached when the token can't be read as `rem` — a `px` override, or a
+ * stylesheet that hasn't loaded. Duplicating the number is the lesser evil: the
+ * alternative is a drag that starts from 0 and collapses the article on the first
+ * pointer move.
+ */
+const DEFAULT_CONTENT_WIDTH_REM = 44;
 
 @customElement("mk-app")
 export class MkApp extends LitElement implements Configurable<AppDeps> {
@@ -208,7 +222,11 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
            Same trap that once hid the titlebar. */
         position: fixed;
         right: 1.25rem;
-        bottom: 1.25rem;
+        /* Clears the timestamp, which occupies the strip along the very bottom at
+           the same right offset. Raising the button rather than displacing the
+           timestamp keeps the date pinned to the corner, where it reads as
+           metadata rather than as a floating control. */
+        bottom: 2.5rem;
         z-index: 15;
         display: grid;
         place-items: center;
@@ -258,6 +276,8 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
   #activePath!: StoreController<Session, string | null>;
   #canBack!: StoreController<Session, boolean>;
   #canForward!: StoreController<Session, boolean>;
+  #modified!: StoreController<Session, number | null>;
+  #contentWidth!: StoreController<Session, number | null>;
   #pendingOpen!: StoreController<Session, Session["pendingExternalOpen"]>;
 
   @state()
@@ -302,6 +322,19 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
 
   /** Watches the article for the layout pass that makes `#reserved` reachable. */
   #reservationObserver?: ResizeObserver;
+
+  /**
+   * Where the width grip sits, in viewport coordinates, or null before measuring.
+   *
+   * Held as state so a re-render repositions it, and measured rather than derived:
+   * the article's edge depends on its own width, the sidebar, and scrollbar gutter,
+   * none of which this element can compute without asking layout.
+   */
+  @state()
+  private accessor handlePosition: { x: number; y: number } | null = null;
+
+  /** Watches the article and scroller so the grip follows both. */
+  #handleObserver?: ResizeObserver;
 
   @state()
   private accessor findState: FindState = EMPTY_FIND;
@@ -393,6 +426,12 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
     this.#activePath = new StoreController(this, store, (s) => s.activePath);
     this.#canBack = new StoreController(this, store, canGoBack);
     this.#canForward = new StoreController(this, store, canGoForward);
+    this.#modified = new StoreController(this, store, activeModified);
+    this.#contentWidth = new StoreController(
+      this,
+      store,
+      (s) => s.settings.contentWidth,
+    );
     this.#pendingOpen = new StoreController(
       this,
       store,
@@ -525,6 +564,8 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
     this.removeEventListener("mk-go-forward", this.#onGoForward);
     window.removeEventListener("pointerdown", this.#onWindowPointerDown, true);
     this.#stopReservation();
+    this.#handleObserver?.disconnect();
+    this.#handleObserver = undefined;
   }
 
   /** Show a drop affordance. Tauri delivers the actual paths via its own event. */
@@ -575,6 +616,64 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
   protected override updated(): void {
     this.#repositionThemePanel();
     this.#refreshFindAfterRender();
+    this.#measureHandle();
+    this.#watchHandleAnchors();
+  }
+
+  /**
+   * Place the width grip beside the article's right edge.
+   *
+   * The rule itself lives in `handle-position.ts`, where it's testable — this only
+   * gathers the two measurements it needs and avoids redundant state writes.
+   *
+   * Measured rather than computed from the width setting: the article's edge also
+   * depends on the sidebar, the scrollbar gutter, and any `max-width` a theme set,
+   * so arithmetic here would be a second, divergent layout engine.
+   */
+  #measureHandle(): void {
+    // Nothing open: the element isn't rendered, so there's nothing to place.
+    if (this.#empty.value) {
+      if (this.handlePosition !== null) this.handlePosition = null;
+      return;
+    }
+
+    const scroller = this.#scroller;
+    const article = this.#article;
+    if (!scroller || !article) return;
+
+    const next = gripPosition(
+      article.getBoundingClientRect(),
+      scroller.getBoundingClientRect(),
+    );
+
+    // Compared before assigning: this runs on every render and every resize, and a
+    // new object each time would re-render the shell in a loop.
+    if (this.handlePosition?.x === next.x && this.handlePosition?.y === next.y) return;
+    this.handlePosition = next;
+  }
+
+  /**
+   * Re-measure when either anchor changes size.
+   *
+   * Both are needed and for different reasons: the **article** changes width as the
+   * user drags (which is what keeps the grip under the cursor) and height as content
+   * arrives, while the **scroller** changes when the window resizes or the sidebar
+   * appears. A window `resize` listener alone would miss both.
+   */
+  #watchHandleAnchors(): void {
+    if (typeof ResizeObserver !== "function") return;
+
+    const scroller = this.#scroller;
+    const article = this.#article;
+    if (!scroller || !article) return;
+
+    // Rebuilt rather than diffed: `mk-content` reuses its article element, so the
+    // targets are stable in practice, and re-observing an already-observed element is
+    // a no-op. Cheaper than tracking which ones changed.
+    this.#handleObserver?.disconnect();
+    this.#handleObserver = new ResizeObserver(() => this.#measureHandle());
+    this.#handleObserver.observe(article);
+    this.#handleObserver.observe(scroller);
   }
 
   /**
@@ -691,6 +790,22 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
               </button>
             `
           : nothing}
+
+        <!-- Both suppressed with nothing open: there is no document to date, and
+             nothing to resize. -->
+        ${this.#empty.value
+          ? nothing
+          : html`
+              <mk-timestamp .modified=${this.#modified.value}></mk-timestamp>
+              <mk-width-handle
+                .width=${this.#contentWidth.value}
+                .defaultWidth=${this.#defaultContentWidth()}
+                style=${this.handlePosition
+                  ? `--mk-handle-x:${this.handlePosition.x}px; --mk-handle-y:${this.handlePosition.y}px`
+                  : ""}
+                @mk-content-width=${this.#onContentWidth}
+              ></mk-width-handle>
+            `}
       </div>
 
       ${this.dragging
@@ -797,6 +912,11 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
     const long = target.scrollHeight > target.clientHeight * TO_TOP_HEIGHT_RATIO;
     const show = long && target.scrollTop > target.clientHeight;
     if (show !== this.showToTop) this.showToTop = show;
+
+    // The grip is centred on the article's *visible* extent, which scrolling changes
+    // whenever the document is shorter than the viewport — the top of a short article
+    // scrolls away before its bottom does.
+    this.#measureHandle();
   };
 
   #scrollToTop = (): void => {
@@ -861,6 +981,39 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
 
   #onGoForward = (): void => {
     void this.#actions.goForward();
+  };
+
+  /**
+   * Resolve the article width the stylesheet is currently asking for, in `rem`.
+   *
+   * The handle needs a number to start a drag from, and until the user has ever set
+   * one there is none in state — the width comes from `--mk-content-width`, which a
+   * theme may have changed. Reading the token is what makes the first drag continue
+   * from the width on screen rather than jumping to a hardcoded default.
+   *
+   * `rem` values are the documented form for this token, so a `px` or `ch` override
+   * falls back rather than being mis-converted: guessing would make the handle drift
+   * away from the pointer, which is worse than starting from the stock width.
+   */
+  #defaultContentWidth(): number {
+    const raw = getComputedStyle(document.documentElement)
+      .getPropertyValue("--mk-content-width")
+      .trim();
+
+    if (raw.endsWith("rem")) {
+      const value = parseFloat(raw);
+      if (Number.isFinite(value) && value > 0) return value;
+    }
+
+    return DEFAULT_CONTENT_WIDTH_REM;
+  }
+
+  #onContentWidth = (
+    event: CustomEvent<{ width: number | null; persist: boolean }>,
+  ): void => {
+    void this.#actions.setContentWidth(event.detail.width, {
+      persist: event.detail.persist,
+    });
   };
 
   #onContextMenu = (

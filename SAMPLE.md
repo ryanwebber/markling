@@ -143,8 +143,8 @@ Alignment, and cells containing inline markup:
 
 ## Mermaid diagrams
 
-Rendered as a plain code block today; `enhance()` will upgrade these to real
-diagrams later.
+Rendered by the mermaid plugin, which loads on first use — a document with no diagrams
+never pays for it.
 
 ```mermaid
 graph TD
@@ -161,11 +161,35 @@ sequenceDiagram
   JS->>JS: parse + sanitize
 ```
 
+A deliberately malformed diagram, which should show its source rather than vanishing:
+
+```mermaid
+graph TD
+  A-->
+```
+
 ## LaTeX
 
-Also unrendered for now — the same `enhance()` hook will pick these up.
+Not yet rendered — the plugin interface supports inline delimiters, but no LaTeX plugin is
+registered yet.
 
 Inline: the mass–energy relation $E = mc^2$ sits in a sentence.
+
+## Plugins
+
+The example plugin seeded into your plugins folder claims this fence. If plugin loading is
+working, the block below renders as a bordered note; if not, it stays visible as source.
+
+```example-plugin
+Hello from a plugin.
+This is the seeded example, rendering real content.
+```
+
+An unclaimed language, which must stay an ordinary code block:
+
+```not-a-plugin
+plain code
+```
 
 Block:
 

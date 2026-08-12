@@ -21,6 +21,31 @@ pub struct Settings {
     /// Command to open a document for editing. Falls back to `$EDITOR`, then the
     /// OS default handler.
     pub editor_command: Option<String>,
+    /// Article width in `rem`, or None for the stylesheet default.
+    ///
+    /// Stored as whole `rem` so the file stays hand-editable, and clamped on read —
+    /// see `sanitize`.
+    pub content_width: Option<u32>,
+}
+
+/// Bounds for the article width, mirroring `CONTENT_WIDTH_MIN`/`MAX` in
+/// `bridge/types.ts`.
+const CONTENT_WIDTH_MIN: u32 = 24;
+const CONTENT_WIDTH_MAX: u32 = 90;
+
+impl Settings {
+    /// Bring hand-edited values back into range.
+    ///
+    /// The file is meant to be editable, so `"contentWidth": 4000` is a thing a user
+    /// can type — and it would render the app unusable in a way that looks like a
+    /// crash, with no UI left to fix it from. Clamping rather than rejecting keeps
+    /// the rest of the file's settings, which a parse failure would discard.
+    fn sanitize(mut self) -> Self {
+        self.content_width = self
+            .content_width
+            .map(|width| width.clamp(CONTENT_WIDTH_MIN, CONTENT_WIDTH_MAX));
+        self
+    }
 }
 
 pub fn path(app: &tauri::AppHandle) -> Result<PathBuf> {
@@ -34,7 +59,8 @@ pub fn path(app: &tauri::AppHandle) -> Result<PathBuf> {
 /// Read settings, falling back to defaults for anything unreadable.
 ///
 /// `serde(default)` on the struct means missing fields are filled in, so a file
-/// written by an older version still loads.
+/// written by an older version still loads. Values are clamped on the way out, so
+/// no consumer has to trust the file.
 #[tauri::command]
 pub fn read_settings(app: tauri::AppHandle) -> Result<Settings> {
     let file = path(&app)?;
@@ -44,16 +70,23 @@ pub fn read_settings(app: tauri::AppHandle) -> Result<Settings> {
         return Ok(Settings::default());
     };
 
-    Ok(serde_json::from_str(&text).unwrap_or_default())
+    Ok(serde_json::from_str::<Settings>(&text)
+        .unwrap_or_default()
+        .sanitize())
 }
 
 /// Write settings atomically.
 ///
 /// Via a temp file and rename: a crash mid-write would otherwise leave truncated
 /// JSON, and the next launch would silently lose every preference.
+///
+/// Clamped before writing as well as after reading. Writing what we were handed and
+/// only fixing it on the way back would persist an out-of-range value that the UI
+/// then appears to ignore.
 #[tauri::command]
 pub fn write_settings(app: tauri::AppHandle, settings: Settings) -> Result<()> {
     let file = path(&app)?;
+    let settings = settings.sanitize();
 
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent).map_err(|e| Error::from_io(e, parent))?;
@@ -76,8 +109,13 @@ mod tests {
     use super::*;
 
     /// The pure read path, exercised without an AppHandle.
+    ///
+    /// Sanitizes, mirroring `read_settings` — otherwise these tests would exercise a
+    /// shape no caller ever receives.
     fn parse(text: &str) -> Settings {
-        serde_json::from_str(text).unwrap_or_default()
+        serde_json::from_str::<Settings>(text)
+            .unwrap_or_default()
+            .sanitize()
     }
 
     #[test]
@@ -85,6 +123,7 @@ mod tests {
         let settings = Settings::default();
         assert_eq!(settings.theme, None);
         assert_eq!(settings.editor_command, None);
+        assert_eq!(settings.content_width, None);
     }
 
     #[test]
@@ -92,6 +131,7 @@ mod tests {
         let settings = Settings {
             theme: Some("nord.css".into()),
             editor_command: Some("code -w".into()),
+            content_width: Some(52),
         };
 
         let json = serde_json::to_string(&settings).expect("serialize failed");
@@ -106,10 +146,51 @@ mod tests {
         let json = serde_json::to_string(&Settings {
             theme: None,
             editor_command: Some("vim".into()),
+            content_width: Some(44),
         })
         .expect("serialize failed");
 
         assert!(json.contains("editorCommand"), "got {json}");
+        assert!(json.contains("contentWidth"), "got {json}");
+    }
+
+    #[test]
+    fn an_absurd_width_is_clamped_rather_than_discarded() {
+        // settings.json is meant to be hand-editable, so this is a value a user can
+        // type. Honouring it would leave an unusable window with no UI to fix it
+        // from; discarding the whole file would lose their theme too.
+        let settings = parse(r#"{"theme": "nord.css", "contentWidth": 4000}"#);
+
+        assert_eq!(settings.content_width, Some(CONTENT_WIDTH_MAX));
+        assert_eq!(settings.theme, Some("nord.css".into()));
+    }
+
+    #[test]
+    fn a_tiny_width_is_clamped_to_the_minimum() {
+        assert_eq!(
+            parse(r#"{"contentWidth": 1}"#).content_width,
+            Some(CONTENT_WIDTH_MIN)
+        );
+    }
+
+    #[test]
+    fn a_width_inside_the_range_is_left_alone() {
+        assert_eq!(parse(r#"{"contentWidth": 52}"#).content_width, Some(52));
+    }
+
+    #[test]
+    fn an_absent_width_stays_absent() {
+        // None means "use the stylesheet default", which a theme may have changed —
+        // so it must not be materialized into a number here.
+        assert_eq!(parse(r#"{"theme": "nord.css"}"#).content_width, None);
+    }
+
+    #[test]
+    fn a_negative_width_falls_back_to_defaults() {
+        // `u32` can't hold it, so serde fails the whole parse. Acceptable: the
+        // recovery path is the same one a typo takes, and the UI rewrites the file
+        // on the next change.
+        assert_eq!(parse(r#"{"contentWidth": -10}"#), Settings::default());
     }
 
     #[test]

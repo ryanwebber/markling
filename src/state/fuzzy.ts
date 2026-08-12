@@ -194,6 +194,15 @@ export interface RankOptions<T> {
    * which is worse than the problem it solves.
    */
   rankBy?(item: T): number;
+  /**
+   * Coarse group, sorted before everything else — lower first.
+   *
+   * Separate from `rankBy` because it must never be traded off: `rankBy` only breaks
+   * ties between comparable scores, whereas a group boundary holds regardless of
+   * score. The palette uses it to keep files and commands in blocks rather than
+   * interleaved, which is what makes a mixed list scannable.
+   */
+  groupBy?(item: T): number;
   limit?: number;
 }
 
@@ -214,15 +223,20 @@ export function rank<T>(
   query: string,
   options: RankOptions<T>,
 ): FuzzyMatch<T>[] {
-  const { primary, secondary, rankBy, limit } = options;
+  const { primary, secondary, rankBy, groupBy, limit } = options;
   const trimmed = query.trim();
 
-  // No query: order by the tiebreak alone (shallowest first) so opening the
-  // palette shows the most likely candidates rather than raw tree order.
+  // No query: group first, then order by the tiebreak within each group (shallowest
+  // first) so opening the palette shows the most likely candidates rather than raw
+  // tree order.
   if (trimmed === "") {
     const all = items.map((item) => ({ item, score: 0, positions: [] }));
-    if (rankBy) {
-      all.sort((a, b) => rankBy(a.item) - rankBy(b.item));
+    if (rankBy || groupBy) {
+      all.sort(
+        (a, b) =>
+          (groupBy ? groupBy(a.item) - groupBy(b.item) : 0) ||
+          (rankBy ? rankBy(a.item) - rankBy(b.item) : 0),
+      );
     }
     return limit === undefined ? all : all.slice(0, limit);
   }
@@ -257,6 +271,10 @@ export function rank<T>(
     }
   }
 
+  // Deliberately *not* grouped. Once a query is typed, relevance is what the user is
+  // asking about — forcing commands below every file would bury an exact command match
+  // under a list of weak filename matches. Grouping applies only to the unfiltered
+  // list, where there is no relevance signal to respect.
   matches.sort((a, b) => {
     const byScore = b.score - a.score;
     // Comparable scores defer to the tiebreak; clearly different ones don't.

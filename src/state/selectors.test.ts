@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import type { TreeNode } from "../bridge/types.ts";
 import {
+  activeModified,
   activeName,
   fileCandidates,
   allFilePaths,
@@ -326,6 +327,89 @@ describe("fileCandidates", () => {
     });
 
     expect(fileCandidates(state)).toHaveLength(1);
+  });
+
+  test("prefixes the root name when more than one root is open", () => {
+    // `guide/notes.md` in two projects is otherwise indistinguishable in the
+    // palette — the two rows would render identically.
+    const state = session({
+      roots: [
+        folderRoot("/w/alpha", [dir("/w/alpha/guide", [file("/w/alpha/guide/notes.md")])]),
+        folderRoot("/w/beta", [dir("/w/beta/guide", [file("/w/beta/guide/notes.md")])]),
+      ],
+    });
+
+    expect(fileCandidates(state).map((c) => c.detail)).toEqual([
+      "alpha/guide",
+      "beta/guide",
+    ]);
+  });
+
+  test("qualifies a root-level file with just the root name", () => {
+    // No directory segment to join, so this must not produce a trailing slash.
+    const state = session({
+      roots: [
+        folderRoot("/w/alpha", [file("/w/alpha/a.md")]),
+        folderRoot("/w/beta", [file("/w/beta/b.md")]),
+      ],
+    });
+
+    expect(fileCandidates(state).map((c) => c.detail)).toEqual(["alpha", "beta"]);
+  });
+
+  test("omits the root name when only one root is open", () => {
+    // With one root the prefix is identical on every row, which is noise rather
+    // than information.
+    const state = session({
+      roots: [folderRoot("/w", [dir("/w/guide", [file("/w/guide/notes.md")])])],
+    });
+
+    expect(fileCandidates(state)[0].detail).toBe("guide");
+  });
+});
+
+describe("activeModified", () => {
+  function loaded(modified: number | null): Session {
+    return session({
+      activePath: "/w/a.md",
+      documents: new Map([
+        ["/w/a.md", { status: "loaded", text: "", html: "", revision: 0, modified, complete: true }],
+      ]),
+    });
+  }
+
+  test("reports the active document's mtime", () => {
+    expect(activeModified(loaded(1_700_000_000_000))).toBe(1_700_000_000_000);
+  });
+
+  test("is null when the filesystem reported no mtime", () => {
+    expect(activeModified(loaded(null))).toBeNull();
+  });
+
+  test("is null with nothing open", () => {
+    expect(activeModified(session())).toBeNull();
+  });
+
+  test("is null while a document is still loading", () => {
+    // Otherwise the previous document's timestamp would linger through every
+    // navigation, dating the wrong file.
+    const state = session({
+      activePath: "/w/a.md",
+      documents: new Map([["/w/a.md", { status: "loading" }]]),
+    });
+
+    expect(activeModified(state)).toBeNull();
+  });
+
+  test("is null for a document that failed to load", () => {
+    const state = session({
+      activePath: "/w/a.md",
+      documents: new Map([
+        ["/w/a.md", { status: "error", error: { kind: "notFound", message: "gone" } }],
+      ]),
+    });
+
+    expect(activeModified(state)).toBeNull();
   });
 });
 

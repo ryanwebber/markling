@@ -23,6 +23,7 @@ import type {
   WatchRequest,
 } from "../bridge/types.ts";
 import { DEFAULT_SETTINGS, isMarkdownPath } from "../bridge/types.ts";
+import type { PluginInfo } from "../bridge/types.ts";
 
 export interface FakeIpcOptions {
   /** Absolute path -> file contents. Directories are implied by path structure. */
@@ -30,6 +31,15 @@ export interface FakeIpcOptions {
   css?: string;
   /** Theme filename -> css. */
   themes?: Record<string, string>;
+  /** Plugin filename -> JS source. */
+  plugins?: Record<string, string>;
+  /**
+   * Absolute path -> mtime in epoch millis.
+   *
+   * Opt-in per file, and absent means `null` on the wire rather than a stand-in
+   * timestamp — which is the case the UI has to handle, so it must be the default.
+   */
+  modified?: Record<string, number>;
   settings?: Partial<Settings>;
   /** What `takeLaunchPaths()` returns. Empty by default: tests opt in. */
   launchPaths?: string[];
@@ -67,6 +77,8 @@ export interface FakeIpc extends Ipc {
   mutate(path: string, text: string): void;
   /** Simulate an external deletion. */
   remove(path: string): void;
+  /** Set a file's mtime, as an external edit would. */
+  setModified(path: string, millis: number): void;
   setCss(css: string): void;
   setPickResult(paths: string[]): void;
   /** Make the next matching call reject, for error-path tests. */
@@ -196,6 +208,8 @@ function isExternalHref(href: string): boolean {
 export function createFakeIpc(options: FakeIpcOptions = {}): FakeIpc {
   const files: Record<string, string> = { ...(options.files ?? {}) };
   const themes: Record<string, string> = { ...(options.themes ?? {}) };
+  const plugins: Record<string, string> = { ...(options.plugins ?? {}) };
+  const modified: Record<string, number> = { ...(options.modified ?? {}) };
   let css = options.css ?? "";
   let settings: Settings = { ...DEFAULT_SETTINGS, ...(options.settings ?? {}) };
   let pickResult = options.pickResult ?? [];
@@ -240,6 +254,11 @@ export function createFakeIpc(options: FakeIpcOptions = {}): FakeIpc {
 
     remove(path) {
       delete files[path];
+      delete modified[path];
+    },
+
+    setModified(path, millis) {
+      modified[path] = millis;
     },
 
     setCss(next) {
@@ -263,7 +282,15 @@ export function createFakeIpc(options: FakeIpcOptions = {}): FakeIpc {
         // same way it treats a real rejection.
         throw { kind: "notFound", message: `no such file: ${path}` };
       }
-      return { path, name: nameOf(path), text, size: text.length };
+      return {
+        path,
+        name: nameOf(path),
+        text,
+        size: text.length,
+        // Null unless a test set one. Mirrors a filesystem that doesn't report
+        // mtime, which is the case the UI has to degrade gracefully for.
+        modified: modified[path] ?? null,
+      };
     },
 
     async readHead(path: string, maxBytes: number): Promise<Document> {
@@ -279,6 +306,7 @@ export function createFakeIpc(options: FakeIpcOptions = {}): FakeIpc {
         // Full size, not the slice — the preview shows a fragment but the size is
         // about the file. Mirrors `read_head` in document.rs.
         size: text.length,
+        modified: modified[path] ?? null,
       };
     },
 
@@ -386,6 +414,24 @@ export function createFakeIpc(options: FakeIpcOptions = {}): FakeIpc {
         throw { kind: "notFound", message: `no such theme: ${name}` };
       }
       return { path: `/config/themes/${name}`, css: themeCss };
+    },
+
+    async listPlugins(): Promise<PluginInfo[]> {
+      return Object.keys(plugins)
+        .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
+        .map((name) => ({ name, path: `/config/plugins/${name}` }));
+    },
+
+    async readPlugin(name: string): Promise<string> {
+      const source = plugins[name];
+      if (source === undefined) {
+        throw { kind: "notFound", message: `no such plugin: ${name}` };
+      }
+      return source;
+    },
+
+    async revealPluginsDir(): Promise<string> {
+      return "/config/plugins";
     },
 
     async readSettings(): Promise<Settings> {

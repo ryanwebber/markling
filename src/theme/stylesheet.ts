@@ -77,3 +77,27 @@ export function applyUserStylesheet(css: string): void {
 export function applyTheme(css: string): void {
   setLayer("theme", css);
 }
+
+/**
+ * Set the article width, or clear the override with null.
+ *
+ * An inline custom property on `<html>` rather than a rule in one of the layers
+ * above, for two reasons:
+ *
+ *   - An inline style beats any `:root` rule regardless of layer order, so this
+ *     can't be silently lost to a theme that also sets `--mk-content-width`. The
+ *     user dragged a handle; that must win.
+ *   - It's a single property write, so a drag updating it per pointer-move doesn't
+ *     re-parse a stylesheet each frame.
+ *
+ * Clearing removes the property entirely rather than writing the default value,
+ * which is what lets a theme's width take effect again.
+ */
+export function applyContentWidth(rem: number | null): void {
+  const root = document.documentElement;
+  if (rem === null) {
+    root.style.removeProperty("--mk-content-width");
+    return;
+  }
+  root.style.setProperty("--mk-content-width", `${rem}rem`);
+}

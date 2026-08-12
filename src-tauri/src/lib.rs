@@ -13,6 +13,7 @@ mod error;
 mod launch;
 mod links;
 mod paths;
+mod plugins;
 mod settings;
 mod stylesheet;
 mod watcher;
@@ -79,6 +80,9 @@ pub fn run() {
             stylesheet::edit_user_stylesheet,
             stylesheet::list_themes,
             stylesheet::read_theme,
+            plugins::list_plugins,
+            plugins::read_plugin,
+            plugins::reveal_plugins_dir,
             editor::edit_document,
             settings::read_settings,
             settings::write_settings,

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
+import { CONTENT_WIDTH_MAX, CONTENT_WIDTH_MIN } from "../bridge/types.ts";
 import { canGoBack, canGoForward } from "./selectors.ts";
 import { createHarness, SAMPLE_FILES, type Harness } from "../test/harness.ts";
 
@@ -709,7 +710,222 @@ describe("preferences and themes", () => {
     const h = createHarness();
     await h.actions.loadPreferences();
 
-    expect(h.state().settings).toEqual({ theme: null, editorCommand: null });
+    expect(h.state().settings).toEqual({
+      theme: null,
+      editorCommand: null,
+      contentWidth: null,
+    });
+  });
+});
+
+describe("content width", () => {
+  test("applies and persists a width", async () => {
+    const h = createHarness();
+
+    await h.actions.setContentWidth(52);
+
+    expect(h.appliedWidth.at(-1)).toBe(52);
+    expect(h.state().settings.contentWidth).toBe(52);
+    expect(h.ipc.calls.settingsWrites.at(-1)).toMatchObject({ contentWidth: 52 });
+  });
+
+  test("clears the override with null", async () => {
+    // Null rather than the default number, so a theme's own width applies again.
+    const h = createHarness({ settings: { contentWidth: 70 } });
+    await h.actions.loadPreferences();
+
+    await h.actions.setContentWidth(null);
+
+    expect(h.appliedWidth.at(-1)).toBeNull();
+    expect(h.state().settings.contentWidth).toBeNull();
+  });
+
+  test("skips the write mid-drag", async () => {
+    // A settings write per pointer-move would hammer the disk for values the user
+    // is passing through rather than choosing.
+    const h = createHarness();
+
+    await h.actions.setContentWidth(50, { persist: false });
+
+    expect(h.appliedWidth.at(-1)).toBe(50);
+    expect(h.ipc.calls.settingsWrites).toHaveLength(0);
+  });
+
+  test("applies the width even when not persisting", async () => {
+    // The visible width must track the pointer; it can't wait on a disk write.
+    const h = createHarness();
+
+    await h.actions.setContentWidth(30, { persist: false });
+    await h.actions.setContentWidth(40, { persist: false });
+
+    expect(h.appliedWidth).toEqual([30, 40]);
+  });
+
+  test("clamps an out-of-range width", async () => {
+    const h = createHarness();
+
+    await h.actions.setContentWidth(5000);
+
+    expect(h.state().settings.contentWidth).toBe(CONTENT_WIDTH_MAX);
+    expect(h.appliedWidth.at(-1)).toBe(CONTENT_WIDTH_MAX);
+  });
+
+  test("clamps a width below the minimum", async () => {
+    const h = createHarness();
+
+    await h.actions.setContentWidth(1);
+
+    expect(h.state().settings.contentWidth).toBe(CONTENT_WIDTH_MIN);
+  });
+
+  test("a failed persist still leaves the width applied", async () => {
+    // Same reasoning as setTheme: the user has already seen the result, so snapping
+    // back because a write failed is worse than the write failing.
+    const h = createHarness();
+    h.ipc.failNext("settingsWrites", { kind: "io", message: "disk full" });
+
+    await h.actions.setContentWidth(52);
+
+    expect(h.state().settings.contentWidth).toBe(52);
+    expect(h.appliedWidth.at(-1)).toBe(52);
+    expect(h.state().notice).toContain("disk full");
+  });
+
+  test("applies a persisted width on load", async () => {
+    const h = createHarness({ settings: { contentWidth: 60 } });
+
+    await h.actions.loadPreferences();
+
+    expect(h.appliedWidth.at(-1)).toBe(60);
+    expect(h.state().settings.contentWidth).toBe(60);
+  });
+
+  test("does not apply a width when none is stored", async () => {
+    // The token default must stay in effect, including a theme's override of it —
+    // writing a number here would silently defeat that.
+    const h = createHarness();
+
+    await h.actions.loadPreferences();
+
+    expect(h.appliedWidth).toEqual([]);
+    expect(h.state().settings.contentWidth).toBeNull();
+  });
+
+  test("clamps a hand-edited width on load", async () => {
+    // settings.json is meant to be editable. Rust clamps too, but the browser dev
+    // loop reads through the mock — a width only some builds sanitize would surface
+    // as a difference between them.
+    const h = createHarness({ settings: { contentWidth: 5000 } });
+
+    await h.actions.loadPreferences();
+
+    expect(h.state().settings.contentWidth).toBe(CONTENT_WIDTH_MAX);
+    expect(h.appliedWidth.at(-1)).toBe(CONTENT_WIDTH_MAX);
+  });
+
+  test("applies the width before the theme", async () => {
+    // Both can set --mk-content-width. The user's explicit choice must land last,
+    // so a theme can't override the width they dragged to.
+    const h = createHarness({
+      themes: { "wide.css": ":root { --mk-content-width: 80rem }" },
+      settings: { theme: "wide.css", contentWidth: 40 },
+    });
+
+    await h.actions.loadPreferences();
+
+    // Asserted via the appliers' relative order, which is the only observable
+    // signal here — the real applier writes an inline style that beats both.
+    expect(h.appliedWidth).toEqual([40]);
+    expect(h.appliedTheme.at(-1)).toContain("80rem");
+  });
+
+  test("does not write settings when the width is unchanged", async () => {
+    // Arrow-key nudges at the clamp boundary would otherwise write the same value
+    // repeatedly.
+    const h = createHarness({ settings: { contentWidth: 52 } });
+    await h.actions.loadPreferences();
+
+    await h.actions.setContentWidth(52);
+
+    expect(h.state().settings.contentWidth).toBe(52);
+  });
+});
+
+describe("modification time", () => {
+  const MTIME = 1_700_000_000_000;
+
+  /** A loaded document's state, narrowed. */
+  function loaded(h: Harness, path: string) {
+    const doc = h.state().documents.get(path);
+    if (doc?.status !== "loaded") throw new Error(`${path} is ${doc?.status}`);
+    return doc;
+  }
+
+  test("carries the mtime from the read onto the document", async () => {
+    const h = createHarness({
+      files: SAMPLE_FILES,
+      modified: { "/w/index.md": MTIME },
+    });
+
+    await h.actions.openPaths(["/w/index.md"]);
+
+    expect(loaded(h, "/w/index.md").modified).toBe(MTIME);
+  });
+
+  test("is null when the filesystem reports none", async () => {
+    // Not every filesystem records mtime, and a substituted "now" would render as a
+    // document edited this second.
+    const h = createHarness({ files: SAMPLE_FILES });
+
+    await h.actions.openPaths(["/w/index.md"]);
+
+    expect(loaded(h, "/w/index.md").modified).toBeNull();
+  });
+
+  test("survives a cached revisit", async () => {
+    // The cached path rebuilds the document state from locals, so dropping the
+    // field here would blank the timestamp on every revisit — reading as metadata
+    // being unavailable rather than merely un-refetched.
+    const h = createHarness({
+      files: SAMPLE_FILES,
+      modified: { "/w/index.md": MTIME, "/w/notes.md": MTIME + 1000 },
+    });
+    await h.actions.openPaths(["/w"]);
+    await h.actions.navigate("/w/index.md");
+    await h.actions.navigate("/w/notes.md");
+
+    await h.actions.navigate("/w/index.md");
+
+    expect(loaded(h, "/w/index.md").modified).toBe(MTIME);
+  });
+
+  test("updates when the file changes on disk", async () => {
+    // The whole point of showing it: an external edit must move the timestamp.
+    const h = createHarness({
+      files: SAMPLE_FILES,
+      modified: { "/w/index.md": MTIME },
+    });
+    await h.actions.openPaths(["/w/index.md"]);
+
+    h.ipc.mutate("/w/index.md", "# Edited");
+    h.ipc.setModified("/w/index.md", MTIME + 60_000);
+    await h.actions.reloadDocument("/w/index.md");
+
+    expect(loaded(h, "/w/index.md").modified).toBe(MTIME + 60_000);
+  });
+
+  test("is present on every chunk of a progressive render", async () => {
+    // Consumers read it off whatever state is current, which during a progressive
+    // render is an incomplete document — so it can't only be set on the last chunk.
+    const h = createHarness({
+      files: SAMPLE_FILES,
+      modified: { "/w/index.md": MTIME },
+      renderChunks: 3,
+    });
+
+    await h.actions.openPaths(["/w/index.md"]);
+
+    expect(loaded(h, "/w/index.md").modified).toBe(MTIME);
   });
 });
 

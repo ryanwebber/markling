@@ -35,6 +35,18 @@ export function activeName(s: Session): string | null {
   return basename(s.activePath);
 }
 
+/**
+ * When the active document was last modified, or null.
+ *
+ * Null covers three cases the UI treats identically — nothing open, still loading,
+ * and a filesystem that doesn't report mtime — because all three mean "no timestamp
+ * to show" and the alternative is a stale value flashing during navigation.
+ */
+export function activeModified(s: Session): number | null {
+  const doc = activeDocument(s);
+  return doc?.status === "loaded" ? doc.modified : null;
+}
+
 export function basename(path: string): string {
   return path.split("/").filter(Boolean).pop() ?? path;
 }
@@ -185,7 +197,13 @@ export interface FileCandidate {
   path: string;
   /** Basename — what the palette matches and highlights. */
   name: string;
-  /** Containing directory relative to its root, for disambiguation. */
+  /**
+   * Path hint shown after the name: the containing directory.
+   *
+   * Prefixed with the root's own name when more than one root is open, since
+   * `guide/notes.md` in two different projects is otherwise indistinguishable. Left
+   * bare for a single root, where the prefix would be the same noise on every row.
+   */
   detail: string;
   /** Directory depth below its root. 0 for a file at the root. */
   depth: number;
@@ -239,18 +257,25 @@ function isExcluded(relative: string): boolean {
  * `detail` is the path relative to its root rather than absolute: an absolute path
  * is mostly noise repeated on every row, while the relative part is what
  * distinguishes `guide/notes.md` from `archive/notes.md`.
+ *
+ * The root's *name* is included only when several roots are open. With one root it
+ * would prefix every row identically, which is the definition of noise; with two it's
+ * the only thing telling two same-named files apart.
  */
 export const fileCandidates: (s: Session) => FileCandidate[] = (s) =>
   candidatesOfRoots(s.roots);
 
 const candidatesOfRoots = memoizeOn((roots: readonly Root[]): FileCandidate[] => {
   const candidates: FileCandidate[] = [];
+  const qualify = roots.length > 1;
 
   for (const root of roots) {
     if (root.kind === "file") {
       candidates.push({
         path: root.path,
         name: basename(root.path),
+        // A lone file root has no directory below a root to show, and its own
+        // basename is already the label.
         detail: "",
         depth: 0,
       });
@@ -270,7 +295,11 @@ const candidatesOfRoots = memoizeOn((roots: readonly Root[]): FileCandidate[] =>
       // Depth is the number of directory segments, so a root-level file is 0.
       const depth = directory === "" ? 0 : directory.split("/").length;
 
-      candidates.push({ path, name, detail: directory, depth });
+      const detail = qualify
+        ? [root.name, directory].filter(Boolean).join("/")
+        : directory;
+
+      candidates.push({ path, name, detail, depth });
     }
   }
 
