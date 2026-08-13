@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- markling icon / down-icon-v2 split — layer 1 of 7: BAR 1 BASE (full bar)
+       Assign theme colour A.
+       Bar thickness 104, cap radius 52 (fully round) — same as g-stubby-taper.
+       Pitch 132 (gap 28), tightened from g-stubby-taper's 160 for a stubbier glyph.
+       Glyph bounds: x 152..872, y 262..762 — 720 wide x 500 tall, centred. -->
+  <rect fill="#FFFFFF" x="152" y="262" width="720" height="104" rx="52"/>
+</svg>

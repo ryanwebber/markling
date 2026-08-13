@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- markling icon / down-icon-v2 split — layer 7 of 7: DOT (apex)
+       120 x 104 pill — near-circular, reads as the point of the arrow.
+       Matches g-stubby-taper's dot exactly.
+
+       The dot lies ENTIRELY on the lower-right side of the plane: the point on
+       it nearest the origin sums to ~1148, well past x + y = 1058. So it takes
+       colour B outright and needs no base/accent pair — one layer, colour B. -->
+  <rect fill="#FFFFFF" x="452" y="658" width="120" height="104" rx="52"/>
+</svg>

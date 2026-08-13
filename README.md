@@ -2,7 +2,7 @@
 
 A minimal markdown viewer. Tauri + Lit.
 
-![markling](./screenshot.png)
+![markling](./design/screenshot.png)
 
 Jump to [Testing](#testing), [Custom CSS](#custom-css), or
 [Architecture](#architecture) — those links exercise in-document anchors, and the
@@ -186,6 +186,64 @@ URL survive. It marks the attribute as needing no URL validation at all, which l
 `javascript:` through. The `asset:` scheme is allowed by widening
 `ALLOWED_URI_REGEXP` instead, so every other URL stays checked; there's a test
 asserting `javascript:` is still rejected.
+
+## App icon
+
+`design/icon/AppIcon.icon` is the source of truth — an [Icon Composer][ic] document.
+Everything under `src-tauri/icons/` plus `src-tauri/Info.plist` is generated from it and
+safe to delete. Edit the document, then:
+
+```sh
+npm run icons
+```
+
+macOS-only, because it drives two tools that ship inside Xcode: `actool` compiles the
+document into `Assets.car` (the only form macOS 26+ reads to pick an appearance at
+runtime), and `ictool` renders individual appearances to PNG for the legacy fallbacks.
+That's why this isn't a `beforeBuildCommand` — a Linux or Windows build couldn't run it.
+The outputs are committed so those builds still work.
+
+`npm run tauri build` does **not** regenerate icons. If you change the document and
+forget to run the script, the build silently ships the old icon.
+
+Three settings make the appearance-aware icon work, and **must stay in step**:
+
+1. `design/icon/AppIcon.icon` — the filename sets the asset name (`AppIcon`), which is
+   what `CFBundleIconName` has to match. Renaming the document means regenerating.
+2. `src-tauri/Info.plist` → `CFBundleIconName` — tells macOS to look in `Assets.car`.
+   Tauri merges this over its own generated plist.
+3. `src-tauri/tauri.conf.json` → `bundle.macOS.files` — copies `Assets.car` into
+   `Contents/Resources/`, where macOS expects it.
+
+Note that `Info.plist` deliberately carries *only* `CFBundleIconName`. `actool` also
+emits `CFBundleIconFile: AppIcon`, but Tauri names the bundled fallback `icon.icns` and
+sets that key itself — copying actool's value over would point pre-26 macOS at a file
+the bundle doesn't contain.
+
+Verified working: on macOS 26+ the Dock icon follows light/dark/tinted appearance from
+`Assets.car`; older versions fall back to `icon.icns`.
+
+### What gets generated
+
+| Output | Consumer |
+| --- | --- |
+| `icons/Assets.car` | macOS 26+, all appearances |
+| `icons/icon.icns` | macOS fallback pre-26, Finder/Get Info |
+| `icons/icon.ico` | Windows |
+| `icons/*.png` | Linux, Tauri window-icon APIs, Windows Store logos |
+| `icons/variants/*.png` | Rendered appearances, for docs — not bundled |
+
+Two details the script handles that are easy to get wrong by hand:
+
+- **The macOS inset.** Apple insets app icons to 816pt on a 1024pt grid so the shadow
+  and neighbouring Dock icons have room. `ictool` renders edge-to-edge regardless of
+  `--platform`, so the script applies the inset itself — only to `.icns`, since Windows
+  and Linux want full bleed.
+- **Colour space.** `ictool` emits 16-bit Display P3. ICO has no colour management and
+  Linux PNG consumers are inconsistent about honouring a P3 profile, so everything is
+  converted to 8-bit sRGB.
+
+[ic]: https://developer.apple.com/documentation/xcode/creating-your-app-icon-using-icon-composer
 
 ## Recommended IDE setup
 

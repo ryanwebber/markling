@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- markling icon / stubby taper — layer 1 of 4 (topmost, widest bar)
+       Bar thickness 104, cap radius 52 (fully round). Vertical pitch 160.
+       Glyph bounds: x 152..872, y 220..804 (720 wide x 584 tall), centered. -->
+  <rect fill="#FFFFFF" x="152" y="220" width="720" height="104" rx="52"/>
+</svg>

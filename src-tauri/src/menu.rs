@@ -108,8 +108,12 @@ const VIEW_THEME_ITEMS: &[Entry] = &[
     plain("plugins.reveal", "Open Plugins Folder"),
 ];
 
-/// Every entry in the menu, for tests and for the initial enablement sync.
-pub fn all_entry_ids() -> Vec<&'static str> {
+/// Every entry in the menu.
+///
+/// Test-only: the tests below use it to assert the ids are unique and namespaced. The
+/// menu itself is built by walking the groups directly in `install`.
+#[cfg(test)]
+fn all_entry_ids() -> Vec<&'static str> {
     [
         FILE_ITEMS,
         FILE_DOCUMENT_ITEMS,
@@ -124,7 +128,8 @@ pub fn all_entry_ids() -> Vec<&'static str> {
 }
 
 /// Every accelerator declared above, for the validity test.
-pub fn all_accelerators() -> Vec<&'static str> {
+#[cfg(test)]
+fn all_accelerators() -> Vec<&'static str> {
     [
         FILE_ITEMS,
         FILE_DOCUMENT_ITEMS,
@@ -334,7 +339,8 @@ pub fn set_menu_enabled(
 /// The risk of a reimplementation drifting is real but bounded in the safe direction: if
 /// muda ever accepts *more* than this, a valid accelerator is wrongly rejected and the
 /// test fails loudly. The failure mode is a false alarm, not a silent pass.
-pub fn accelerator_is_valid(accelerator: &str) -> bool {
+#[cfg(test)]
+fn accelerator_is_valid(accelerator: &str) -> bool {
     let mut parts = accelerator.split('+').collect::<Vec<_>>();
 
     let Some(key) = parts.pop() else {
@@ -354,6 +360,7 @@ pub fn accelerator_is_valid(accelerator: &str) -> bool {
 }
 
 /// The modifier tokens muda accepts, case-insensitively.
+#[cfg(test)]
 fn is_modifier(token: &str) -> bool {
     matches!(
         token.trim().to_uppercase().as_str(),

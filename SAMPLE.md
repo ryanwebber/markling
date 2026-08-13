@@ -70,9 +70,9 @@ bottom of the file. An <https://example.com> autolink. Mail:
 A relative image, resolved against this file's directory and rewritten to
 Tauri's asset protocol:
 
-![The markling window](./screenshot.png)
+![The markling window](./design/screenshot.png)
 
-An image with no alt text and a title: ![](./screenshot.png "Same screenshot")
+An image with no alt text and a title: ![](./design/screenshot.png "Same screenshot")
 
 A broken reference, which should degrade quietly rather than breaking layout:
 

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- markling icon / down-icon-v2 split — layer 5 of 7: BAR 2 ACCENT
+       Bar 2 clipped to the lower-right of x + y = 1058.
+       Cut edge runs (664,394) -> (560,498). Assign theme colour B. -->
+  <path fill="#FFFFFF" d="M 664 394 L 720 394 A 52 52 0 0 1 720 498 L 560 498 Z"/>
+</svg>

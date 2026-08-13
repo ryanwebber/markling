@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- markling icon / down-icon-v2 split — layer 6 of 7: BAR 3 ACCENT
+       Bar 3 clipped to the lower-right of x + y = 1058.
+       Cut edge runs (532,526) -> (428,630). Assign theme colour B.
+
+       This is the tightest bar: the lower endpoint x=428 clears bar 3's left
+       cap tangent point at x=404 by 24 — the same margin as bar 1's right cap,
+       which is why K=1058 was chosen. -->
+  <path fill="#FFFFFF" d="M 532 526 L 620 526 A 52 52 0 0 1 620 630 L 428 630 Z"/>
+</svg>

@@ -11,6 +11,7 @@
     "test:watch": "vitest",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
     "check": "tsc --noEmit && vitest run && cargo test --manifest-path src-tauri/Cargo.toml",
+    "icons": "./scripts/generate-icons.sh",
     "tauri": "tauri"
   },
   "dependencies": {

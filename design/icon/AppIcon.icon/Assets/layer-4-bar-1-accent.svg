@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- markling icon / down-icon-v2 split — layer 4 of 7: BAR 1 ACCENT
+       Bar 1 clipped to the lower-right of the plane x + y = 1058.
+       Sits on top of layer 1; assign theme colour B.
+
+       Cut edge runs (796,262) -> (692,366). Both endpoints land on bar 1's
+       straight edges, 24 clear of the right cap's tangent point at x=820,
+       so the cut never crosses a rounded cap. -->
+  <path fill="#FFFFFF" d="M 796 262 L 820 262 A 52 52 0 0 1 820 366 L 692 366 Z"/>
+</svg>
