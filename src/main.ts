@@ -29,6 +29,7 @@ import {
   createMarkedRenderer,
   type Sanitizer,
 } from "./markdown/marked-renderer.ts";
+import { highlightArticle } from "./markdown/highlight.ts";
 import { elementIdForFragment, scrollToElementId } from "./markdown/slug.ts";
 import { createPluginHost } from "./plugins/host.ts";
 import { loadUserPlugins } from "./plugins/loader.ts";
@@ -111,10 +112,29 @@ async function boot(): Promise<void> {
     enhance: async (root, context) => {
       enhancing?.abort();
       enhancing = new AbortController();
-      await pluginHost.enhance(root, {
-        path: context.path,
-        signal: enhancing.signal,
-      });
+      const { signal } = enhancing;
+
+      // Two independent passes over the mounted article, started together.
+      //
+      // Syntax highlighting is deliberately *not* a plugin: the host mounts plugin output
+      // in a shadow root, and neither `find`'s TreeWalker nor `markdown.css` crosses that
+      // boundary — so highlighted code would become unfindable and unstyled. See the header
+      // of `markdown/highlight.ts`.
+      //
+      // Concurrent rather than sequential, and safe because they can't touch the same
+      // element: the highlighter skips any fence a plugin has claimed, and skips anything
+      // already inside `[data-mk-plugin]`. Awaiting the host first would leave code plain
+      // until every diagram had finished laying out, which is the slowest thing in the app.
+      //
+      // `allSettled`: a failure in one pass must not abandon the other. Each already
+      // handles its own errors, so this is the backstop rather than the mechanism.
+      await Promise.allSettled([
+        pluginHost.enhance(root, { path: context.path, signal }),
+        highlightArticle(root, {
+          isClaimed: (language) => plugins.forFence(language) !== null,
+          signal,
+        }),
+      ]);
     },
   });
 

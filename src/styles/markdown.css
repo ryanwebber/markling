@@ -259,6 +259,129 @@
   font-size: 0.85em;
 }
 
+/* Syntax highlighting -------------------------------------------------------
+ *
+ * highlight.js emits `<span class="hljs-*">` and nothing else — see
+ * `markdown/highlight.ts` for why its output is safe to insert directly. This is the
+ * whole of the styling: forty-odd classes grouped onto the seven `--mk-syntax-*`
+ * roles in `tokens.css`.
+ *
+ * Grouped rather than one rule per class deliberately. A theme should be able to
+ * restyle code by setting seven tokens, not by learning highlight.js's vocabulary —
+ * and the roles are what a reader actually distinguishes. Several classes that stock
+ * highlight.js themes colour separately are folded together here on purpose:
+ * `hljs-attr` and `hljs-property` are both "a name in a data structure", and giving
+ * them their own hue makes JSON look like a ransom note.
+ *
+ * Scoped under `.mk-article` like everything else here, so these can't reach app
+ * chrome, and overridable from `custom.css` with the same bare selectors since the
+ * article is in the light DOM.
+ *
+ * Only `color` and the two font properties are set. Nothing here may affect layout:
+ * a token span that changed metrics would reflow the block it sits in, and
+ * `<pre>` alignment is load-bearing in code. */
+
+/* Comments and documentation. Italic because it's the one convention readers expect
+   from every editor, and it separates prose from code without spending a colour. */
+.mk-article .hljs-comment,
+.mk-article .hljs-quote {
+  color: var(--mk-syntax-comment);
+  font-style: italic;
+}
+
+/* Keywords, and the reserved-word-like things that behave as keywords. */
+.mk-article .hljs-keyword,
+.mk-article .hljs-selector-tag,
+.mk-article .hljs-literal,
+.mk-article .hljs-doctag,
+.mk-article .hljs-name,
+.mk-article .hljs-tag {
+  color: var(--mk-syntax-keyword);
+}
+
+/* Strings and the things written like strings. */
+.mk-article .hljs-string,
+.mk-article .hljs-regexp,
+.mk-article .hljs-symbol,
+.mk-article .hljs-bullet,
+.mk-article .hljs-addition,
+.mk-article .hljs-selector-attr,
+.mk-article .hljs-selector-pseudo,
+.mk-article .hljs-meta .hljs-string {
+  color: var(--mk-syntax-string);
+}
+
+/* A URL inside code — a markdown link target, a CSS `url()`. Grouped with strings
+   because that's what it is: literal text, not a navigable link. Deliberately *not*
+   given `--mk-color-accent` or an underline, which would make it look clickable when
+   it isn't. */
+.mk-article .hljs-link {
+  color: var(--mk-syntax-string);
+}
+
+/* Numbers, and template substitutions — `${…}` is a value, not punctuation. */
+.mk-article .hljs-number,
+.mk-article .hljs-variable,
+.mk-article .hljs-template-variable,
+.mk-article .hljs-subst,
+.mk-article .hljs-attr,
+.mk-article .hljs-property,
+.mk-article .hljs-selector-id,
+.mk-article .hljs-selector-class {
+  color: var(--mk-syntax-number);
+}
+
+/* Definitions and callables. `hljs-title` carries a second class for tiered scopes
+   (`hljs-title function_`), which is why the bare class is what's matched. */
+.mk-article .hljs-title,
+.mk-article .hljs-section,
+.mk-article .hljs-built_in,
+.mk-article .hljs-function {
+  color: var(--mk-syntax-function);
+}
+
+/* Types, annotations, and the metadata that behaves like them. */
+.mk-article .hljs-type,
+.mk-article .hljs-class,
+.mk-article .hljs-params,
+.mk-article .hljs-meta,
+.mk-article .hljs-meta-keyword,
+.mk-article .hljs-attribute,
+.mk-article .hljs-template-tag {
+  color: var(--mk-syntax-type);
+}
+
+.mk-article .hljs-punctuation,
+.mk-article .hljs-operator {
+  color: var(--mk-syntax-punctuation);
+}
+
+/* Diffs read as a pair, so both halves are set even though `addition` is already
+   covered above — a removed line needs to be unmistakable next to an added one. */
+.mk-article .hljs-deletion {
+  color: var(--mk-syntax-deleted);
+}
+
+.mk-article .hljs-addition {
+  color: var(--mk-syntax-added);
+}
+
+/* highlight.js emits these for markup that *is* bold or italic in the source — a
+   `**bold**` run inside a ```markdown fence. Weight and slope only; the colour comes
+   from whichever role also matched. */
+.mk-article .hljs-strong {
+  font-weight: 600;
+}
+
+.mk-article .hljs-emphasis {
+  font-style: italic;
+}
+
+/* A block too large to tokenize keeps its plain monospace look — see
+   `MAX_HIGHLIGHT_CHARS`. No visual treatment: the code is fully readable, and a
+   warning badge would draw attention to our limitation rather than the content.
+   The attribute exists so `custom.css` can say something if a user wants it to. */
+
 /* Tables ------------------------------------------------------------------- */
 
 .mk-article table {

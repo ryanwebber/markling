@@ -571,6 +571,7 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
     this.addEventListener("mk-toggle-sidebar", this.#onToggleSidebar);
     this.addEventListener("mk-go-back", this.#onGoBack);
     this.addEventListener("mk-go-forward", this.#onGoForward);
+    this.addEventListener("mk-content-enhanced", this.#onContentEnhanced);
     // Any click outside the menu dismisses it, which is what users expect and
     // what keeps the menu from outliving its context.
     window.addEventListener("pointerdown", this.#onWindowPointerDown, true);
@@ -590,6 +591,7 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
     this.removeEventListener("mk-toggle-sidebar", this.#onToggleSidebar);
     this.removeEventListener("mk-go-back", this.#onGoBack);
     this.removeEventListener("mk-go-forward", this.#onGoForward);
+    this.removeEventListener("mk-content-enhanced", this.#onContentEnhanced);
     window.removeEventListener("pointerdown", this.#onWindowPointerDown, true);
     this.#stopReservation();
     this.#handleObserver?.disconnect();
@@ -1180,6 +1182,27 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
   #onFindQuery = (event: CustomEvent<{ query: string }>): void => {
     this.#findQuery = event.detail.query;
     this.findState = this.#find.search(this.#article, this.#findQuery);
+  };
+
+  /**
+   * Rebuild find highlights after enhancement rewrote parts of the article.
+   *
+   * Syntax highlighting replaces a code block's text node with token spans, and a plugin
+   * replaces its whole element — so ranges built before enhancement point at detached
+   * nodes afterwards. The highlights silently disappear while the count keeps claiming
+   * they're there.
+   *
+   * `#refreshFindAfterRender` can't cover this: it's keyed on path+revision, and neither
+   * changes when enhancement mutates the DOM. So the key is cleared first, which is what
+   * makes the refresh actually run rather than dedupe itself away.
+   *
+   * `refresh` rather than `search`, so the user keeps their position in the result list
+   * instead of being thrown back to the first match a moment after navigating.
+   */
+  #onContentEnhanced = (): void => {
+    if (!this.findOpen || this.#findQuery === "") return;
+    this.#findRenderKey = null;
+    this.findState = this.#find.refresh(this.#findQuery);
   };
 
   /** The rendered article, which lives in mk-content's light DOM. */

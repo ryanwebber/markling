@@ -375,9 +375,22 @@ export class MkOutline extends LitElement {
       const rows = this.renderRoot.querySelectorAll<HTMLElement>("button");
       const row = rows[index];
       if (!row) return;
+
+      // Focus first, since it's the part that matters — it's what makes the next
+      // keystroke land on the right row.
       row.focus();
-      // Keeps the cursor visible in a panel that scrolls.
-      row.scrollIntoView({ block: "nearest" });
+
+      // Then keep the cursor visible in a panel that scrolls.
+      //
+      // Guarded because `scrollIntoView` is a real-layout API that jsdom doesn't
+      // implement, and this runs inside a `.then()` — so a bare call throws an
+      // *unhandled rejection* rather than a visible failure. The tests still passed;
+      // vitest just reported 17 stray errors and warned they could mask real ones.
+      //
+      // Feature-detected rather than stubbed in the test setup: scrolling a focused
+      // element into view is a progressive enhancement, and an environment without
+      // layout has nothing to scroll.
+      row.scrollIntoView?.({ block: "nearest" });
     });
   }
 

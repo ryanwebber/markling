@@ -43,7 +43,97 @@
   --mk-color-find-current: #ffab3d;
   --mk-color-find-current-text: #1b1b19;
 
+  /* Syntax highlighting ----------------------------------------------------
+   *
+   * Seven roles rather than highlight.js's forty classes. `markdown.css` maps the
+   * classes onto these, so a theme tunes a palette instead of learning a
+   * vocabulary — and forty tokens would be forty chances for a theme to miss one.
+   *
+   * Every value is *derived* from a token the theme has already set. That's what
+   * makes highlighting work in all twelve bundled themes without editing any of
+   * them, and it's load-bearing rather than a convenience: several themes
+   * (gruvbox-dark, neon-terminal) set a dark palette directly at `:root` with no
+   * `prefers-color-scheme` block, so an absolute colour here — or one placed in the
+   * dark block below — would paint light syntax colours onto their dark background.
+   * A derived colour cannot get that wrong, because it inherits whatever the theme
+   * actually set.
+   *
+   * These base values deliberately use only `var()` and `color-mix()`, which this
+   * sheet and several themes already rely on. The hue-rotated palette that makes
+   * roles properly distinguishable needs relative colour syntax, so it lands in an
+   * `@supports` block below rather than here — if that syntax is ever unavailable,
+   * the result is a quieter three-colour palette instead of a code block whose
+   * `color` is invalid at computed-value time and silently falls back to body text.
+   *
+   * A theme wanting real control overrides these seven directly; `custom.css` still
+   * wins over both, per the cascade in `theme/stylesheet.ts`. */
+
+  /* Comments recede: muted is already the theme's "less important text" colour. */
+  --mk-syntax-comment: var(--mk-color-muted);
+  /* Keywords carry the most weight, so they get the accent itself. */
+  --mk-syntax-keyword: var(--mk-color-accent);
+  /* Without hue rotation these separate by *weight* rather than hue — still a
+     legible hierarchy, and never a wrong colour. */
+  --mk-syntax-string: color-mix(in srgb, var(--mk-color-accent) 70%, var(--mk-color-text));
+  --mk-syntax-number: color-mix(in srgb, var(--mk-color-accent) 45%, var(--mk-color-text));
+  --mk-syntax-function: var(--mk-color-text);
+  --mk-syntax-type: color-mix(in srgb, var(--mk-color-accent) 55%, var(--mk-color-text));
+  /* Punctuation and operators stay near body text: colouring every brace turns a
+     code block into confetti. Slightly dimmed so structure recedes behind meaning. */
+  --mk-syntax-punctuation: color-mix(in srgb, var(--mk-color-text) 70%, transparent);
+  /* Diff and error states reuse tokens a theme has already tuned. */
+  --mk-syntax-deleted: var(--mk-color-danger);
+  --mk-syntax-added: var(--mk-color-accent);
+
+  /* Which way the `function` role steps in lightness, to move *away* from the
+     background. Negative for a light scheme; flipped in the dark block below. See
+     the role's own comment for the measurements. */
+  --mk-syntax-lift: -0.08;
+
   --mk-transition: 120ms ease;
+}
+
+/* The full palette, where relative colour syntax is available.
+ *
+ * Rotating the theme's own accent in OKLCH keeps every role tied to the palette the
+ * theme chose while making them tell each other apart — which mixing toward text
+ * can't do, since that only varies weight. OKLCH rather than HSL because it holds
+ * perceived lightness steady across the rotation: an HSL rotation of the same
+ * distance makes yellows leap and blues sink, so one role would read as shouting
+ * and another as disabled.
+ *
+ * Guarded on the exact syntax used rather than a version, so the upgrade applies
+ * itself wherever it works and nowhere it doesn't. */
+@supports (color: oklch(from #000 l c calc(h + 1))) {
+  :root {
+    /* Toward green — reads as "data" in most palettes. */
+    --mk-syntax-string: oklch(from var(--mk-color-accent) l c calc(h + 110));
+    /* The other way, so numbers can't be mistaken for strings. */
+    --mk-syntax-number: oklch(from var(--mk-color-accent) l c calc(h - 60));
+    /* Related to a keyword but not identical: a definition should read as a name,
+     * not a reserved word.
+     *
+     * The lightness step is *away from the background* rather than always lighter,
+     * via `--mk-syntax-lift` — negative by default and flipped in the dark block
+     * below. Measured contrast against each bundled theme's own
+     * `--mk-color-code-bg`: a fixed `+0.08` left this the weakest role on every light
+     * theme (3.0:1 on sepia, 3.3:1 on the default — right at the WCAG floor), because
+     * lightening a colour on a light background reduces contrast. Stepping away
+     * instead roughly doubles it (sepia 6.0:1, default 6.5:1) and changes nothing on
+     * the dark themes, which were already 8:1 or better.
+     *
+     * A custom property rather than `light-dark()` inside the `calc()`: custom
+     * properties substitute textually, so the arithmetic is well-defined, whereas
+     * `light-dark()` as a bare `<number>` inside `calc()` is not dependably
+     * substitutable. */
+    --mk-syntax-function: oklch(
+      from var(--mk-color-accent) calc(l + var(--mk-syntax-lift)) c calc(h + 40)
+    );
+    /* Near-opposite the accent, which is what keeps a type annotation from blending
+       into the keyword beside it. */
+    --mk-syntax-type: oklch(from var(--mk-color-accent) l c calc(h + 175));
+    --mk-syntax-added: oklch(from var(--mk-color-accent) l c calc(h + 110));
+  }
 }
 
 @media (prefers-color-scheme: dark) {
@@ -65,5 +155,11 @@
     --mk-color-find-text: #f4ecd8;
     --mk-color-find-current: #c98a2e;
     --mk-color-find-current-text: #1a1a19;
+
+    /* Step the `function` role *lighter* here, since the background is now dark.
+     * Only the direction changes — every other syntax role is derived from the
+     * accent above and needs no dark counterpart, which is the point of deriving
+     * them. See the role's definition for the contrast measurements. */
+    --mk-syntax-lift: 0.08;
   }
 }

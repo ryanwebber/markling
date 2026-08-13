@@ -218,7 +218,26 @@ export class MkContent extends LitElement implements Configurable<ContentDeps> {
         // A failed diagram must leave the rest of the document readable.
         console.error("[markling] enhance failed:", err);
       },
-    );
+    ).finally(() => {
+      // Announce that the article's DOM has settled.
+      //
+      // Enhancement *replaces* nodes — a diagram swaps out its `<pre>`, and syntax
+      // highlighting rebuilds a code block's children as token spans. Anything holding
+      // references into the article is pointing at detached nodes once that happens. Find
+      // is the live case: its ranges reference text nodes, so a query active across a
+      // navigation would keep highlighting code blocks that no longer exist, showing a
+      // count higher than what's painted.
+      //
+      // An event rather than a callback so this stays the same "components emit, `mk-app`
+      // translates" direction as every other cross-component signal here, and so a future
+      // consumer needn't be threaded through `configure`.
+      //
+      // In `finally`, because a *partial* enhancement still mutated the DOM — bailing on
+      // failure is exactly when stale references would go unnoticed.
+      this.dispatchEvent(
+        new CustomEvent("mk-content-enhanced", { bubbles: true, composed: true }),
+      );
+    });
   }
 
   protected override render(): TemplateResult {
