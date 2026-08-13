@@ -1,0 +1,271 @@
+/* markling theme — Rosé Pine
+ *
+ * Muted, low-contrast, faintly purple. Comfortable in a dim room.
+ *
+ * Built on the palette's *named roles* rather than on one accent: foam, iris, rose,
+ * gold, love and pine each get a job, which is what stops a low-contrast theme reading
+ * as a single wash of colour. Headings are set in small caps, so hierarchy survives a
+ * deliberately gentle type scale.
+ *
+ * ── Techniques worth stealing ────────────────────────────────────────────────
+ *
+ *   - **A role per hue.** Naming colours by role (`--rp-heading`, not `--rp-purple`)
+ *     means a palette change is a one-line edit, and it forces you to decide what each
+ *     colour is *for* — the thing that separates a theme from a list of hex codes.
+ *   - **`font-variant: small-caps` plus letter-spacing** carries heading hierarchy
+ *     without a steep size ramp, which suits a soft palette.
+ *   - Layered surfaces: base, surface, overlay. Three depths read as designed; two read
+ *     as an accident.
+ *
+ * Restyles elements directly, so it will conflict with a custom.css touching the same
+ * ones — yours wins, since custom.css is applied last.
+ */
+
+:root {
+  --mk-color-bg: #191724;
+  --mk-color-surface: #1f1d2e;
+  --mk-color-text: #e0def4;
+  --mk-color-muted: #908caa;
+  --mk-color-faint: #6f6b87;
+  --mk-color-border: #2a2739;
+  --mk-color-accent: #9ccfd8;
+  --mk-color-selection: rgb(156 207 216 / 18%);
+  --mk-color-code-bg: #21202e;
+  --mk-color-danger: #eb6f92;
+
+  --mk-color-find: #403d52;
+  --mk-color-find-text: #f6c177;
+  --mk-color-find-current: #f6c177;
+  --mk-color-find-current-text: #191724;
+
+  /* The canonical Rosé Pine hues, assigned by role. */
+  --rp-foam: #9ccfd8;
+  --rp-iris: #c4a7e7;
+  --rp-rose: #ebbcba;
+  --rp-gold: #f6c177;
+  --rp-love: #eb6f92;
+  --rp-pine: #3e8fb0;
+  /* A third surface depth, above `surface`. */
+  --rp-overlay: #26233a;
+}
+
+/* Headings ─────────────────────────────────────────────────────────────────────
+ *
+ * Small caps and letterspacing rather than a steep size ramp — a soft palette suits a
+ * soft hierarchy, and the caps do the work size would otherwise have to. Each level
+ * restated because the app declares `font-size` individually.
+ *
+ * Colour descends the palette: iris for the title, foam and rose beneath, then gold.
+ * Alternating cool and warm keeps adjacent levels distinguishable. */
+.mk-article h1,
+.mk-article h2,
+.mk-article h3,
+.mk-article h4,
+.mk-article h5,
+.mk-article h6 {
+  font-variant: small-caps;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.mk-article h1 {
+  font-size: 1.7em;
+  color: var(--rp-iris);
+  /* A rule under the title only, in the palette's dimmest surface — it separates the
+     title from the document without drawing a hard line. */
+  padding-bottom: 0.35em;
+  border-bottom: 1px solid var(--rp-overlay);
+}
+
+.mk-article h2 {
+  font-size: 1.3em;
+  color: var(--rp-foam);
+}
+
+.mk-article h3 {
+  font-size: 1.15em;
+  color: var(--rp-rose);
+}
+
+.mk-article h4 {
+  font-size: 1em;
+  color: var(--rp-gold);
+}
+
+.mk-article h5,
+.mk-article h6 {
+  font-size: 1em;
+  color: var(--mk-color-muted);
+  font-weight: 500;
+}
+
+/* Emphasis ─────────────────────────────────────────────────────────────────────
+ *
+ * Gold for bold, rose for italic. Warm against the cool page, and distinct from each
+ * other — which matters more than either being "correct". */
+.mk-article strong {
+  color: var(--rp-gold);
+  font-weight: 700;
+}
+
+.mk-article em {
+  color: var(--rp-rose);
+}
+
+.mk-article del {
+  color: var(--mk-color-faint);
+}
+
+/* Links take foam, the palette's designated interactive hue, with a dotted underline so
+   they're findable without a heavy rule. */
+.mk-article a {
+  color: var(--rp-foam);
+  text-decoration: none;
+  border-bottom: 1px dotted rgb(156 207 216 / 45%);
+}
+
+.mk-article a:hover {
+  border-bottom-style: solid;
+  background: rgb(156 207 216 / 10%);
+}
+
+/* Code ─────────────────────────────────────────────────────────────────────────
+ *
+ * Inline code in rose on the overlay surface — the third depth, which is what keeps it
+ * distinct from a code *block* rather than looking like a fragment of one. */
+.mk-article code {
+  background: var(--rp-overlay);
+  border: 1px solid var(--mk-color-border);
+  color: var(--rp-rose);
+}
+
+.mk-article pre {
+  border: 1px solid var(--mk-color-border);
+  border-left: 2px solid var(--rp-pine);
+}
+
+.mk-article pre code {
+  border: 0;
+  background: none;
+  color: var(--mk-color-text);
+}
+
+/* A quote sits on the overlay with a pine rail: cool and recessed, so it reads as set
+   apart rather than as emphasised. */
+.mk-article blockquote {
+  border-left: 2px solid var(--rp-pine);
+  background: var(--rp-overlay);
+  padding: 0.7em 1.1em;
+  color: var(--mk-color-muted);
+  font-style: normal;
+}
+
+/* Lists ────────────────────────────────────────────────────────────────────────
+ *
+ * A hue per depth, so nesting is legible from colour as well as indentation. */
+.mk-article ul {
+  list-style: none;
+}
+
+.mk-article ul > li::before {
+  content: "◆";
+  display: inline-block;
+  width: 1.3em;
+  margin-left: -1.3em;
+  color: var(--rp-iris);
+  font-size: 0.7em;
+  user-select: none;
+}
+
+.mk-article ul ul > li::before {
+  content: "◇";
+  color: var(--rp-foam);
+}
+
+.mk-article ul ul ul > li::before {
+  content: "·";
+  font-size: 1em;
+  color: var(--mk-color-faint);
+}
+
+.mk-article ol > li::marker {
+  color: var(--rp-gold);
+  font-variant-numeric: tabular-nums;
+}
+
+.mk-article input[type="checkbox"] {
+  accent-color: var(--rp-foam);
+}
+
+/* Tables ───────────────────────────────────────────────────────────────────────
+ *
+ * Header in small caps to match the headings, on the overlay surface. */
+.mk-article th {
+  background: var(--rp-overlay);
+  border-color: var(--mk-color-border);
+  color: var(--rp-foam);
+  font-variant: small-caps;
+  letter-spacing: 0.05em;
+}
+
+.mk-article td {
+  border-color: var(--mk-color-border);
+}
+
+/* A rule that fades between the two heading hues — the one flourish, and it ties the
+   divider to the palette rather than being a neutral line. */
+.mk-article hr {
+  height: 1px;
+  background: linear-gradient(
+    to right,
+    rgb(196 167 231 / 50%),
+    var(--mk-color-border) 40%,
+    var(--mk-color-border) 60%,
+    rgb(156 207 216 / 40%)
+  );
+}
+
+/* Inline HTML ──────────────────────────────────────────────────────────────────
+ *
+ * The base sheet styles these from tokens; these keep them in the palette. */
+.mk-article mark {
+  background: rgb(246 193 119 / 22%);
+  color: var(--rp-gold);
+}
+
+.mk-article kbd {
+  background: var(--rp-overlay);
+  border-color: var(--mk-color-border);
+  border-bottom-color: var(--rp-iris);
+  color: var(--rp-iris);
+}
+
+.mk-article details {
+  background: var(--rp-overlay);
+  border-color: var(--mk-color-border);
+  border-left: 2px solid var(--rp-iris);
+}
+
+.mk-article summary {
+  color: var(--rp-iris);
+  font-variant: small-caps;
+  letter-spacing: 0.05em;
+}
+
+.mk-article summary::marker {
+  color: var(--rp-iris);
+}
+
+.mk-article sup {
+  color: var(--rp-gold);
+}
+
+.mk-article sub {
+  color: var(--rp-foam);
+}
+
+.mk-article img {
+  border: 1px solid var(--mk-color-border);
+}

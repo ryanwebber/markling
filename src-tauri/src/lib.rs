@@ -11,6 +11,7 @@ mod document;
 mod editor;
 mod error;
 mod launch;
+mod menu;
 mod links;
 mod paths;
 mod plugins;
@@ -55,11 +56,22 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(watcher::WatchManager::new())
+        .manage(menu::MenuItems::new())
         .manage(launch::LaunchQueue::new())
         // The traversal seam. Replacing `WalkdirScanner` with a sidecar-backed
         // scanner is this one line — see `workspace.rs`.
         .manage(Box::new(workspace::WalkdirScanner) as Box<dyn workspace::FolderScanner>)
+        .on_menu_event(|app, event| menu::handle_event(app, event.id().as_ref()))
         .setup(|app| {
+            // The native menu bar. Installed here rather than in the builder because it
+            // needs the AppHandle, and before the launch queue drains so the menu exists
+            // from the first painted frame.
+            if let Err(err) = menu::install(app.handle()) {
+                // A missing menu is a degraded app, not a broken one: every verb is still
+                // reachable by shortcut and from the palette.
+                eprintln!("[markling] could not install the menu: {err}");
+            }
+
             // Files named on the command line at first launch.
             let argv: Vec<String> = std::env::args().collect();
             let initial = launch::paths_from_argv(argv);
@@ -84,8 +96,10 @@ pub fn run() {
             plugins::read_plugin,
             plugins::reveal_plugins_dir,
             editor::edit_document,
+            editor::editor_available,
             settings::read_settings,
             settings::write_settings,
+            menu::set_menu_enabled,
             launch::take_launch_paths,
             launch::open_in_new_window,
         ])

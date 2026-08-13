@@ -139,6 +139,30 @@ first use. A theme is applied *before* `custom.css`, so your own tweaks always
 override the theme. Prefer overriding tokens in a theme rather than styling
 elements directly — tokens compose, element rules fight with `custom.css`.
 
+## Settings
+
+`settings.json` in the same config dir, hand-editable. Every field defaults to `null`,
+which means "use the built-in behaviour":
+
+```json
+{
+  "theme": "default.css",
+  "editorCommand": "code -w",
+  "contentWidth": 45
+}
+```
+
+- **`theme`** — filename in `themes/`. Null selects `default.css`.
+- **`editorCommand`** — program used to open a document for editing (⌘E). Takes priority
+  over `$EDITOR`; if neither is set, the file goes to the OS default handler, which for a
+  `.md` file is often markling itself — so the edit button is hidden when no editor is
+  named. Arguments are supported, and a path containing spaces can be double-quoted:
+  `"\"/Applications/Sublime Text.app/Contents/SharedSupport/bin/subl\" -w"`. Not run
+  through a shell, so globs and pipes won't work — the document path is appended as the
+  final argument.
+- **`contentWidth`** — article width in `rem`, 24–90. Set by dragging the width handle;
+  null uses the theme's own width.
+
 ## Local images
 
 `![](./diagram.png)` works: the renderer resolves relative paths against the

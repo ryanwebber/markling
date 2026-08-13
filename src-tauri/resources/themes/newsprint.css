@@ -1,0 +1,27 @@
+/* markling theme — Newsprint
+ *
+ * Near-monochrome with a serif face and a wider measure — a printed page rather
+ * than a screen. Shows that a theme can change layout tokens, not just colour.
+ */
+
+:root {
+  --mk-color-bg: #fbfbf9;
+  --mk-color-surface: #f0f0ec;
+  --mk-color-text: #1a1a18;
+  --mk-color-muted: #5c5c58;
+  --mk-color-faint: #8a8a84;
+  --mk-color-border: #dededa;
+  --mk-color-accent: #8c2f24;
+  --mk-color-selection: rgb(140 47 36 / 12%);
+  --mk-color-code-bg: #f0f0ec;
+  --mk-color-danger: #8c2f24;
+
+  --mk-color-find: #f0e2a8;
+  --mk-color-find-text: #1a1a18;
+  --mk-color-find-current: #d9a83c;
+  --mk-color-find-current-text: #1a1a18;
+
+  --mk-font-body: "Charter", "Bitstream Charter", Georgia, serif;
+  --mk-content-width: 40rem;
+  --mk-line-height: 1.7;
+}

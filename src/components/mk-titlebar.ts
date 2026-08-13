@@ -170,7 +170,10 @@ export class MkTitlebar extends LitElement {
   @property({ type: Boolean })
   accessor canShowOutline = false;
 
-  /** False with no document showing, which disables the edit button. */
+  /**
+   * Whether editing is possible: a document is showing *and* an editor is
+   * configured. False removes the button rather than disabling it — see `render`.
+   */
   @property({ type: Boolean })
   accessor canEdit = false;
 
@@ -277,16 +280,24 @@ export class MkTitlebar extends LitElement {
             <path d="M8 2.5v11" />
           </svg>
         </button>
-        <button
-          title="Edit document"
-          aria-label="Edit document"
-          ?disabled=${!this.canEdit}
-          @click=${() => this.#emit("mk-edit-document")}
-        >
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M10.5 2.5l3 3-8 8H2.5v-3z" />
-          </svg>
-        </button>
+        <!-- Absent, not disabled, when there's no editor to punch out to.
+             A disabled control still says "this app can do this, just not now",
+             which would be a lie: with no editorCommand setting and no EDITOR in
+             the environment there is nothing to enable it, and no affordance here
+             to go set one. See canEditActive in selectors.ts. -->
+        ${this.canEdit
+          ? html`
+              <button
+                title="Edit document"
+                aria-label="Edit document"
+                @click=${() => this.#emit("mk-edit-document")}
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M10.5 2.5l3 3-8 8H2.5v-3z" />
+                </svg>
+              </button>
+            `
+          : nothing}
       </div>
     `;
   }

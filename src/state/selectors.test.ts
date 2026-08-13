@@ -8,6 +8,7 @@ import {
   fileCandidates,
   allFilePaths,
   anyTruncated,
+  canEditActive,
   isEmpty,
   navigableRows,
   rootContaining,
@@ -517,5 +518,32 @@ describe("activeName / isEmpty / anyTruncated", () => {
 
     expect(anyTruncated(session({ roots: [truncated] }))).toBe(true);
     expect(anyTruncated(session({ roots: [folderRoot("/w", [])] }))).toBe(false);
+  });
+});
+
+describe("canEditActive", () => {
+  test("needs both a document and an editor", () => {
+    expect(
+      canEditActive(session({ activePath: "/w/a.md", editorAvailable: true })),
+    ).toBe(true);
+  });
+
+  test("is false with a document but no editor", () => {
+    // The case that motivates the flag: editing would fall through to the OS
+    // default handler for .md, which is often markling itself — so the action
+    // would reopen the file in the viewer instead of an editor.
+    expect(
+      canEditActive(session({ activePath: "/w/a.md", editorAvailable: false })),
+    ).toBe(false);
+  });
+
+  test("is false with an editor but nothing open", () => {
+    expect(canEditActive(session({ editorAvailable: true }))).toBe(false);
+  });
+
+  test("is false before preferences load", () => {
+    // `editorAvailable` starts false, so a document restored before the boot read
+    // completes must not briefly offer an edit button that then vanishes.
+    expect(canEditActive(session({ activePath: "/w/a.md" }))).toBe(false);
   });
 });

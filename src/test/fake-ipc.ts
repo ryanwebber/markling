@@ -23,7 +23,7 @@ import type {
   TreeNode,
   WatchRequest,
 } from "../bridge/types.ts";
-import { DEFAULT_SETTINGS, isMarkdownPath } from "../bridge/types.ts";
+import { DEFAULT_SETTINGS, DEFAULT_THEME, isMarkdownPath } from "../bridge/types.ts";
 import type { PluginInfo } from "../bridge/types.ts";
 
 export interface FakeIpcOptions {
@@ -42,6 +42,13 @@ export interface FakeIpcOptions {
    */
   modified?: Record<string, number>;
   settings?: Partial<Settings>;
+  /**
+   * What `editorAvailable()` reports.
+   *
+   * Defaults to true so the common case — an editor is configured, the button shows
+   * — needs no setup. Tests covering the hidden-button path opt out explicitly.
+   */
+  editorAvailable?: boolean;
   /** What `takeLaunchPaths()` returns. Empty by default: tests opt in. */
   launchPaths?: string[];
   /** What the file/folder picker returns next. */
@@ -76,6 +83,8 @@ export interface FakeIpcCalls {
   editedDocuments: string[];
   /** Paths revealed in the file manager, in order. */
   revealed: string[];
+  /** Every menu-enablement map pushed, in order. */
+  menuEnabled: Record<string, boolean>[];
 }
 
 export interface FakeIpc extends Ipc {
@@ -92,7 +101,12 @@ export interface FakeIpc extends Ipc {
   setPickResult(paths: string[]): void;
   /** Make the next matching call reject, for error-path tests. */
   failNext(
-    command: keyof FakeIpcCalls | "readDocument" | "readFolder" | "classifyPaths",
+    command:
+      | keyof FakeIpcCalls
+      | "readDocument"
+      | "readFolder"
+      | "classifyPaths"
+      | "editorAvailable",
     error: unknown,
   ): void;
 }
@@ -231,6 +245,7 @@ export function createFakeIpc(options: FakeIpcOptions = {}): FakeIpc {
   let css = options.css ?? "";
   let settings: Settings = { ...DEFAULT_SETTINGS, ...(options.settings ?? {}) };
   let pickResult = options.pickResult ?? [];
+  const editorAvailable = options.editorAvailable ?? true;
   const launchPaths = [...(options.launchPaths ?? [])];
 
   const calls: FakeIpcCalls = {
@@ -243,6 +258,7 @@ export function createFakeIpc(options: FakeIpcOptions = {}): FakeIpc {
     newWindows: [],
     editedDocuments: [],
     revealed: [],
+    menuEnabled: [],
   };
 
   const failures = new Map<string, unknown>();
@@ -408,6 +424,11 @@ export function createFakeIpc(options: FakeIpcOptions = {}): FakeIpc {
       calls.editedDocuments.push(path);
     },
 
+    async editorAvailable(): Promise<boolean> {
+      checkFailure("editorAvailable");
+      return editorAvailable;
+    },
+
     async revealInFileManager(path: string): Promise<void> {
       checkFailure("revealed");
       calls.revealed.push(path);
@@ -423,9 +444,25 @@ export function createFakeIpc(options: FakeIpcOptions = {}): FakeIpc {
             .replace(/[-_]/g, " ")
             .replace(/^./, (c) => c.toUpperCase()),
           path: `/config/themes/${name}`,
+          // The full source, which is what `read_preview` in stylesheet.rs is *designed*
+          // to approximate — it extracts the token blocks precisely so a theme's dark
+          // palette survives even when the file is large.
+          //
+          // Modelled as "everything the picker needs" rather than as a byte slice on
+          // purpose: a fake that truncated at 2048 would fail for a long theme even
+          // where the real Rust succeeds, which is the opposite of a useful fake. The
+          // extraction itself is tested on the Rust side, against the real files.
           previewCss: themes[name],
         }))
-        .sort((a, b) => a.label.toLowerCase().localeCompare(b.label.toLowerCase()));
+        // Default first, then alphabetical — mirroring `list_themes` in stylesheet.rs.
+        // The fake exists to model the Rust wire invariants, and ordering is one of
+        // them: a picker tested against alphabetical-only ordering would pass here and
+        // put the default fifth in the real app.
+        .sort(
+          (a, b) =>
+            Number(a.name !== DEFAULT_THEME) - Number(b.name !== DEFAULT_THEME) ||
+            a.label.toLowerCase().localeCompare(b.label.toLowerCase()),
+        );
     },
 
     async readTheme(name: string): Promise<Stylesheet> {
@@ -452,6 +489,11 @@ export function createFakeIpc(options: FakeIpcOptions = {}): FakeIpc {
 
     async revealPluginsDir(): Promise<string> {
       return "/config/plugins";
+    },
+
+    async setMenuEnabled(enabled: Record<string, boolean>): Promise<void> {
+      // Cloned: the caller may reuse the object it passed.
+      calls.menuEnabled.push({ ...enabled });
     },
 
     async readSettings(): Promise<Settings> {

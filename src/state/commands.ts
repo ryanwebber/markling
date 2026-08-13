@@ -16,7 +16,7 @@
 import type { Session } from "./session.ts";
 
 /** Where a command should appear, beyond its keybinding. */
-export type CommandSurface = "toolbar" | "sidebarContext" | "palette";
+export type CommandSurface = "toolbar" | "sidebarContext" | "palette" | "menu";
 
 export interface CommandContext<T = void> {
   /** Current state, read at invocation time rather than captured. */

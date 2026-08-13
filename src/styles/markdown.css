@@ -140,6 +140,38 @@
 
 /* Text --------------------------------------------------------------------- */
 
+/* Nothing in the prose may set a min-content width wider than the article.
+ *
+ * A single unbroken run of 80 characters — a long URL, a hash, a stack frame — is
+ * one word as far as line breaking is concerned, so without this it establishes a
+ * min-content width past `--mk-content-width` and widens `.mk-article` itself. That
+ * puts a horizontal scrollbar on the whole pane, and leaves the width handle's grip
+ * (positioned from the article's measured rect) sitting off-screen.
+ *
+ * `break-word` breaks a word only when it can't fit a line on its own; ordinary
+ * text still wraps at spaces. `break-all` would break greedily at the right margin
+ * on every line, ransom-noting normal paragraphs. Clipping was the other option and
+ * is worse than either: it destroys the tail of the run with no affordance to
+ * recover it, and the text isn't even selectable.
+ *
+ * Deliberately not applied to `pre` — code keeps its horizontal scroller (below),
+ * because breaking a shell command mid-flag makes it misread and un-copyable, and
+ * indentation is load-bearing. That scroller is contained, so it never widens the
+ * article the way unwrapped prose does. */
+.mk-article h1,
+.mk-article h2,
+.mk-article h3,
+.mk-article h4,
+.mk-article h5,
+.mk-article h6,
+.mk-article p,
+.mk-article li,
+.mk-article blockquote,
+.mk-article th,
+.mk-article td {
+  overflow-wrap: break-word;
+}
+
 .mk-article p,
 .mk-article ul,
 .mk-article ol,
@@ -245,6 +277,85 @@
 .mk-article th {
   background: var(--mk-color-surface);
   font-weight: 600;
+}
+
+/* Inline HTML -------------------------------------------------------------- */
+
+/* Elements markdown has no syntax for, so authors reach for raw HTML — and which
+ * the sanitizer permits. Unstyled they inherit browser defaults, which is why
+ * `<kbd>` rendered as plain text and `<mark>` as a hard yellow that ignored the
+ * theme entirely. Styled from tokens, so every theme gets them for free.
+ *
+ * Deliberately in the base sheet rather than in each theme: eleven themes
+ * re-solving the same problem is eleven chances to forget one. */
+
+.mk-article kbd {
+  padding: 0.1em 0.35em;
+  border: 1px solid var(--mk-color-border);
+  /* The bottom edge reads as the side of a physical key. */
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  background: var(--mk-color-surface);
+  color: var(--mk-color-text);
+  font-family: var(--mk-font-mono);
+  font-size: 0.8em;
+  /* Keys shouldn't grow the line they sit on. */
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* Themeable rather than the browser's fixed yellow, which collides with every dark
+ * palette. Reuses the find-highlight tokens: both mean "this bit matters", and a
+ * theme that has tuned one has tuned the other. */
+.mk-article mark {
+  padding: 0.05em 0.2em;
+  border-radius: 2px;
+  background: var(--mk-color-find);
+  color: var(--mk-color-find-text);
+}
+
+/* Browser defaults for sub/sup use `vertical-align`, which pushes the line box
+ * taller and makes a paragraph containing a footnote marker sit unevenly. Relative
+ * positioning moves the glyph without affecting layout. */
+.mk-article sub,
+.mk-article sup {
+  position: relative;
+  font-size: 0.72em;
+  line-height: 0;
+  vertical-align: baseline;
+}
+
+.mk-article sup {
+  top: -0.5em;
+}
+
+.mk-article sub {
+  bottom: -0.25em;
+}
+
+/* A collapsible section. The marker is the only affordance saying it can be opened,
+ * so it gets the accent colour. */
+.mk-article details {
+  margin: 0 0 1.1em;
+  padding: 0.6em 0.9em;
+  border: 1px solid var(--mk-color-border);
+  border-radius: var(--mk-radius);
+  background: var(--mk-color-surface);
+}
+
+.mk-article summary {
+  cursor: default;
+  font-weight: 600;
+}
+
+.mk-article summary::marker {
+  color: var(--mk-color-accent);
+}
+
+/* No bottom margin on the last child, so an open section doesn't end in dead space
+ * inside its own box. */
+.mk-article details > :last-child {
+  margin-bottom: 0;
 }
 
 /* Media -------------------------------------------------------------------- */

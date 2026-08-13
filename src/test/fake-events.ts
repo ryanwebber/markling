@@ -55,6 +55,7 @@ export function createFakeEvents(): FakeEvents {
       onFolderChanged: (path) => require().onFolderChanged(path),
       onStylesheetChanged: () => require().onStylesheetChanged(),
       onOpenRequested: (paths) => require().onOpenRequested(paths),
+      onMenuCommand: (id) => require().onMenuCommand(id),
     },
   };
 }

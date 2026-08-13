@@ -1,0 +1,351 @@
+/* markling theme — Source
+ *
+ * Shows you the markdown that produced the document: `##` reappears beside headings,
+ * `>` beside quotes, `**` around bold. Rendered *and* annotated at once.
+ *
+ * Genuinely useful rather than a gimmick — it's the theme to use while learning
+ * markdown, or while checking why a heading came out at the wrong level.
+ *
+ * ── Techniques worth stealing ────────────────────────────────────────────────
+ *
+ *   - **Syntax markers in the gutter.** `position: absolute` with a negative `right`
+ *     offset puts them outside the measure, so annotating costs no reading width and
+ *     the text stays aligned. This is the piece worth copying.
+ *   - `::before`/`::after` on inline elements to bracket them.
+ *   - `user-select: none` on generated markers, so copying a paragraph doesn't pick
+ *     up the annotations.
+ *
+ * Restyles elements directly, so it will conflict with a custom.css touching the
+ * same ones — yours wins, since custom.css is applied last.
+ */
+
+:root {
+  /* True black, as a terminal-adjacent editor theme uses it. The surfaces above it are
+     lifted only slightly, so panels read as raised rather than as separate colours. */
+  --mk-color-bg: #000000;
+  --mk-color-surface: #101010;
+  --mk-color-text: #d4d4d4;
+  --mk-color-muted: #9a9a9a;
+  --mk-color-faint: #767c85;
+  --mk-color-border: #262626;
+  /* The link blue an editor uses for symbols and references. */
+  --mk-color-accent: #4fc1ff;
+  --mk-color-selection: rgb(79 193 255 / 22%);
+  --mk-color-code-bg: #0d0d0d;
+  --mk-color-danger: #f14c4c;
+
+  --mk-color-find: #613214;
+  --mk-color-find-text: #f5e0c8;
+  --mk-color-find-current: #d18616;
+  --mk-color-find-current-text: #000000;
+
+  --mk-font-body: var(--mk-font-mono);
+  --mk-font-size: 15px;
+  --mk-line-height: 1.65;
+
+  /* Extra *left* padding reserves the gutter the markers hang in.
+   *
+   * This is the geometry that makes the theme work, and it's easy to get backwards:
+   * markers are positioned with `right: 100%`, which places them to the *left* of
+   * their element, so the room has to be on the left. Padding the right instead left
+   * `######` and the code fence marker clipped against the window edge.
+   *
+   * Set as the app's own padding token rather than a `padding` override, so the
+   * article stays centred instead of the whole column shifting. */
+  --mk-content-padding: 3rem 3rem 3rem 6rem;
+
+  /* Syntax roles, borrowed from the palette an editor uses for the same tokens — so
+     the annotations read as syntax highlighting rather than as decoration.
+     Punctuation is the muted magenta editors give control keywords; headings take the
+     yellow of a function name; strings the warm salmon. */
+  --src-marker: #c586c0;
+  --src-heading: #dcdcaa;
+  --src-string: #ce9178;
+  --src-keyword: #569cd6;
+  --src-comment: #6a9955;
+}
+
+/* A positioning context for the absolutely-placed markers. */
+.mk-article {
+  position: relative;
+}
+
+/* Headings ─────────────────────────────────────────────────────────────────────
+ *
+ * Modest scale — the hash marks carry the level, so the type doesn't have to. Each
+ * level restated because the app declares `font-size` individually. */
+.mk-article h1,
+.mk-article h2,
+.mk-article h3,
+.mk-article h4,
+.mk-article h5,
+.mk-article h6 {
+  position: relative;
+  font-weight: 600;
+  border-bottom: 0;
+  padding-bottom: 0;
+  /* An editor colours a definition, not just its punctuation — so the heading text
+     itself takes the function-name yellow. Without this the marker was the only
+     coloured thing and the page read as grey prose with pink specks. */
+  color: var(--src-heading);
+}
+
+.mk-article h1 {
+  font-size: 1.5em;
+}
+.mk-article h2 {
+  font-size: 1.3em;
+}
+.mk-article h3 {
+  font-size: 1.15em;
+}
+.mk-article h4,
+.mk-article h5,
+.mk-article h6 {
+  font-size: 1em;
+}
+
+/* The hash marks, hung in the left margin so heading text stays flush with body
+   text. `position: absolute` with a negative `left` is what pulls them outside. */
+.mk-article h1::before,
+.mk-article h2::before,
+.mk-article h3::before,
+.mk-article h4::before,
+.mk-article h5::before,
+.mk-article h6::before {
+  position: absolute;
+  right: 100%;
+  margin-right: 0.5em;
+  color: var(--src-marker);
+  font-weight: 400;
+  font-size: 0.85em;
+  /* Markers are annotation, not content: copying a heading shouldn't pick them up. */
+  user-select: none;
+}
+
+.mk-article h1::before {
+  content: "#";
+}
+.mk-article h2::before {
+  content: "##";
+}
+.mk-article h3::before {
+  content: "###";
+}
+.mk-article h4::before {
+  content: "####";
+}
+.mk-article h5::before {
+  content: "#####";
+}
+.mk-article h6::before {
+  content: "######";
+}
+
+/* Inline emphasis ──────────────────────────────────────────────────────────────
+ *
+ * Brackets around the text rather than in a gutter, since inline elements have no
+ * margin to hang in. */
+.mk-article strong::before,
+.mk-article strong::after {
+  content: "**";
+  color: var(--src-marker);
+  font-weight: 400;
+  user-select: none;
+}
+
+.mk-article em::before,
+.mk-article em::after {
+  content: "_";
+  color: var(--src-marker);
+  font-style: normal;
+  user-select: none;
+}
+
+.mk-article del::before,
+.mk-article del::after {
+  content: "~~";
+  color: var(--src-marker);
+  user-select: none;
+}
+
+/* Inline code shows its own backticks, which is the one case where the marker and
+   the syntax are the same character. */
+.mk-article code::before,
+.mk-article code::after {
+  content: "`";
+  color: var(--src-marker);
+  user-select: none;
+}
+
+/* A fenced block shows the fence instead, so the backticks aren't doubled. */
+.mk-article pre code::before,
+.mk-article pre code::after {
+  content: none;
+}
+
+.mk-article pre {
+  position: relative;
+  border: 1px solid var(--mk-color-border);
+}
+
+.mk-article pre::before {
+  content: "```";
+  position: absolute;
+  right: 100%;
+  top: 0.9em;
+  margin-right: 0.5em;
+  color: var(--src-marker);
+  font-size: 0.85em;
+  user-select: none;
+}
+
+/* Block quotes ─────────────────────────────────────────────────────────────────
+ *
+ * The `>` in the gutter, where markdown puts it. */
+.mk-article blockquote {
+  position: relative;
+  border-left: 2px solid var(--mk-color-border);
+  color: var(--mk-color-muted);
+}
+
+.mk-article blockquote::before {
+  content: ">";
+  position: absolute;
+  right: 100%;
+  top: 0;
+  margin-right: 0.5em;
+  color: var(--src-marker);
+  user-select: none;
+}
+
+/* Lists show the literal marker rather than a rendered bullet. */
+.mk-article ul {
+  list-style: none;
+}
+
+.mk-article ul > li::before {
+  content: "-";
+  display: inline-block;
+  width: 1.2em;
+  margin-left: -1.2em;
+  color: var(--src-marker);
+  user-select: none;
+}
+
+.mk-article ol > li::marker {
+  color: var(--src-marker);
+}
+
+/* Links keep their bracket syntax, abbreviated — the full URL would swamp the text.
+   `attr()` in `content` only reads attributes, so this can't show the href's target
+   text, but the shape is the point. */
+.mk-article a::before {
+  content: "[";
+  color: var(--src-marker);
+  user-select: none;
+}
+
+.mk-article a::after {
+  content: "](…)";
+  color: var(--src-marker);
+  user-select: none;
+}
+
+.mk-article a {
+  text-decoration: none;
+  color: var(--mk-color-accent);
+}
+
+.mk-article hr {
+  height: 0;
+  background: none;
+  border-top: 1px solid var(--mk-color-border);
+  position: relative;
+}
+
+.mk-article hr::before {
+  content: "---";
+  position: absolute;
+  right: 100%;
+  top: -0.75em;
+  margin-right: 0.5em;
+  color: var(--src-marker);
+  font-size: 0.85em;
+  user-select: none;
+}
+
+.mk-article table {
+  font-size: 0.9em;
+}
+
+.mk-article th {
+  background: var(--mk-color-surface);
+}
+
+/* Emphasis takes syntax roles rather than a generic tint: bold reads as a keyword,
+   italic as a string. With one typeface at one size, colour is most of what separates
+   them. */
+.mk-article strong {
+  color: var(--src-keyword);
+}
+
+.mk-article em {
+  color: var(--src-string);
+  font-style: normal;
+}
+
+/* A quote is commentary, so it takes the comment green — the one role in an editor
+   palette that means "aside". */
+.mk-article blockquote {
+  color: var(--src-comment);
+  border-left-color: rgb(106 153 85 / 45%);
+}
+
+/* Inline HTML ──────────────────────────────────────────────────────────────────
+ *
+ * Elements markdown has no syntax for. The base sheet styles them from tokens, so
+ * they already work — these adjustments keep them in this theme's voice, where
+ * everything is monospace and annotated.
+ *
+ * A `kbd` rule is deliberately absent: the base sheet's keycap already suits a
+ * monospace page, and a key isn't markdown syntax, so it needs no annotation here.
+ * `<mark>` does get the marker colour, so a highlight reads as one of this theme's
+ * annotations rather than as a stray yellow. */
+.mk-article mark {
+  background: rgb(197 134 192 / 18%);
+  color: #e9c7e6;
+  box-shadow: inset 0 0 0 1px rgb(197 134 192 / 35%);
+}
+
+/* A details block is a container, so it gets the same hairline border as `pre` rather
+   than the base sheet's filled surface — filled boxes fight with the gutter markers. */
+.mk-article details {
+  background: none;
+  border: 1px solid var(--mk-color-border);
+}
+
+.mk-article summary {
+  color: var(--mk-color-accent);
+}
+
+/* Superscripts and subscripts stay monospace, which the base sheet doesn't force. */
+.mk-article sub,
+.mk-article sup {
+  font-family: var(--mk-font-mono);
+}
+
+/* Task-list checkboxes in the marker colour, matching the other annotations. */
+.mk-article input[type="checkbox"] {
+  accent-color: var(--mk-color-accent);
+}
+
+/* Images get the same hairline as a code block, so a screenshot doesn't float. */
+.mk-article img {
+  border: 1px solid var(--mk-color-border);
+  border-radius: 0;
+}
+
+.mk-article td {
+  color: var(--mk-color-text);
+}

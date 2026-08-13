@@ -17,6 +17,7 @@ import {
   asIpcError,
   clampContentWidth,
   DEFAULT_SETTINGS,
+  DEFAULT_THEME,
   type FolderTree,
   type IpcError,
   type Settings,
@@ -86,6 +87,17 @@ export interface Session {
   stylesheet: Stylesheet | null;
   /** Persisted preferences. */
   settings: Settings;
+  /**
+   * Whether a named external editor is configured.
+   *
+   * Not part of `Settings` because it isn't persisted or user-editable: it's a fact
+   * about the environment, resolved by Rust from `editorCommand` *and* `$EDITOR`.
+   * Read once on boot, since neither leg changes while the app runs.
+   *
+   * Starts false so the edit affordance is absent until we know it would work —
+   * appearing once resolved is better than a button that flickers away.
+   */
+  editorAvailable: boolean;
   /** Available themes, loaded once on boot. */
   themes: readonly ThemeInfo[];
   /** Transient message for things the UI should mention but not dwell on. */
@@ -108,6 +120,7 @@ export function initialSession(): Session {
     history: history.emptyHistory(),
     stylesheet: null,
     settings: { ...DEFAULT_SETTINGS },
+    editorAvailable: false,
     themes: [],
     notice: null,
     pendingExternalOpen: null,
@@ -171,6 +184,14 @@ export interface SessionDeps {
    * differs between Tauri and a plain browser, and neither belongs here.
    */
   openExternal?(href: string): Promise<void>;
+  /**
+   * Run a command chosen from the native menu bar.
+   *
+   * Injected rather than handled here: menu items map to *commands*, and the command
+   * registry lives with the shell alongside the overlays some of them open. Routing them
+   * through the session would make it depend on the registry, which it otherwise doesn't.
+   */
+  runMenuCommand?(id: string): void;
 }
 
 /** Extra navigation instructions that aren't implied by the reason. */
@@ -287,6 +308,7 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
     applyContentWidth,
     scroll = nullScrollPort,
     openExternal,
+    runMenuCommand,
   } = deps;
 
   /**
@@ -971,18 +993,30 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
 
     async loadPreferences() {
       // Themes and settings load together: the stored theme name is meaningless
-      // without the list to validate it against.
-      const [settings, themes] = await Promise.all([
+      // without the list to validate it against. Editor availability joins them
+      // because it's read from the same settings file, plus `$EDITOR`.
+      const [settings, themes, editorAvailable] = await Promise.all([
         ipc.readSettings().catch(() => ({ ...DEFAULT_SETTINGS })),
         ipc.listThemes().catch(() => [] as ThemeInfo[]),
+        // A failure here means we can't confirm an editor, so assume none: hiding a
+        // button that might have worked beats showing one that silently doesn't.
+        ipc.editorAvailable().catch(() => false),
       ]);
 
       // A theme the user deleted by hand shouldn't leave the app pointing at
       // something that no longer exists.
-      const valid =
+      //
+      // An unset theme resolves to `default.css` rather than to "no theme". That file is
+      // the app's identity — the accent, heading markers, and emphasis colours — and it
+      // ships selected. `tokens.css` inside the app still defines a complete palette, so
+      // deleting `default.css` degrades to a plain but working look rather than to
+      // nothing; that's the fallback, not the default.
+      const stored =
         settings.theme !== null && themes.some((t) => t.name === settings.theme)
           ? settings.theme
           : null;
+      const valid =
+        stored ?? (themes.some((t) => t.name === DEFAULT_THEME) ? DEFAULT_THEME : null);
 
       // Clamped here as well as in Rust. Rust owns the file, but the settings object
       // also arrives from `mock.ts` in the browser dev loop, and a width that only
@@ -995,6 +1029,7 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
       store.update((s) => ({
         ...s,
         settings: { ...settings, theme: valid, contentWidth: width },
+        editorAvailable,
         themes,
       }));
 
@@ -1066,6 +1101,7 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
         onFolderChanged: (path) => void actions.reloadFolder(path),
         onStylesheetChanged: () => void actions.reloadStylesheet(),
         onOpenRequested: (paths) => void actions.openPaths(paths),
+        onMenuCommand: (id) => runMenuCommand?.(id),
       });
     },
   };

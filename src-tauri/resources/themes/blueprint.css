@@ -1,0 +1,304 @@
+/* markling theme — Blueprint
+ *
+ * Technical drawing: a graph-paper ground behind the whole reading area, hairline rules,
+ * and drafting-label headings. Suits specs, RFCs, and architecture notes.
+ *
+ * ── Techniques worth stealing ────────────────────────────────────────────────
+ *
+ *   - **A CSS-only background grid**, from `repeating-linear-gradient`s. No image asset,
+ *     scales to any zoom, costs one declaration. A theme can give the page a *texture*,
+ *     not just a colour.
+ *   - **Painting the whole reading pane, not just the article.** `mk-content` is the
+ *     light-DOM element that fills the scroller, so styling *it* covers everything right
+ *     of the sidebar. The article is only as wide as the measure, so a grid on it stops
+ *     at the text edge and reads as a stripe rather than as paper.
+ *   - `background-attachment: fixed` keeps the grid still while the text scrolls over
+ *     it, which is what makes it read as a surface the document sits on.
+ *
+ * Restyles elements directly, so it will conflict with a custom.css touching the same
+ * ones — yours wins, since custom.css is applied last.
+ */
+
+:root {
+  /* A paler ground and darker ink than the first cut, which sat at 12.8:1 but *felt*
+     washed out — the grid lines were competing with the text for the same mid-tones.
+     Lifting the page and deepening the ink puts body copy at 15:1 and pushes the grid
+     into the background where it belongs. */
+  --mk-color-bg: #f2f5f9;
+  --mk-color-surface: #e4eaf2;
+  --mk-color-text: #12202e;
+  --mk-color-muted: #3d4f63;
+  --mk-color-faint: #68809a;
+  --mk-color-border: #c6d2e0;
+  --mk-color-accent: #144f8f;
+  --mk-color-selection: rgb(20 79 143 / 14%);
+  --mk-color-code-bg: #e8edf5;
+  --mk-color-danger: #9c2d18;
+
+  --mk-color-find: #ffe9a8;
+  --mk-color-find-text: #12202e;
+  --mk-color-find-current: #d99a1c;
+  --mk-color-find-current-text: #12202e;
+
+  --mk-font-body:
+    "IBM Plex Sans", "Helvetica Neue", -apple-system, system-ui, sans-serif;
+  --mk-content-width: 44rem;
+  --mk-line-height: 1.7;
+
+  /* Fainter than before. The grid is a texture; at the old opacity it read as content
+     and made everything on top of it harder to resolve. */
+  --bp-line: rgb(20 79 143 / 6%);
+  --bp-line-strong: rgb(20 79 143 / 11%);
+}
+
+/* The grid ─────────────────────────────────────────────────────────────────────
+ *
+ * Four gradients: a 1px line then transparent, repeated every 24px, with a heavier line
+ * every 120px for the major division.
+ *
+ * Painted on **mk-content**, not on the article. The article is only as wide as the
+ * measure, so a grid on it stopped at the text edge — a stripe of graph paper down the
+ * middle of a plain page. `mk-content` is the light-DOM element filling the scroller, so
+ * it covers the whole area right of the sidebar and the document sits *on* the paper.
+ *
+ * `min-height: 100%` matters: without it the element is only as tall as its content, and
+ * a short document would leave the bottom of the window ungridded.
+ *
+ * `fixed` attachment keeps the grid still while content scrolls over it. */
+mk-content {
+  display: block;
+  min-height: 100%;
+  background-color: var(--mk-color-bg);
+  background-image:
+    repeating-linear-gradient(
+      to right,
+      var(--bp-line-strong) 0 1px,
+      transparent 1px 120px
+    ),
+    repeating-linear-gradient(
+      to bottom,
+      var(--bp-line-strong) 0 1px,
+      transparent 1px 120px
+    ),
+    repeating-linear-gradient(to right, var(--bp-line) 0 1px, transparent 1px 24px),
+    repeating-linear-gradient(to bottom, var(--bp-line) 0 1px, transparent 1px 24px);
+  background-attachment: fixed;
+}
+
+/* Headings ─────────────────────────────────────────────────────────────────────
+ *
+ * Drafting labels, but *only* at the top two levels. Uppercase and letterspacing on all
+ * six was the main legibility problem in the first cut: capitals remove the word-shape
+ * cues a reader uses to skim, and applying them to an `h4` at 0.875em produced small
+ * wide-set caps that were genuinely hard to read.
+ *
+ * So h1 and h2 are titleblock labels, and h3 down are sentence-case at a normal size —
+ * which is also a truer hierarchy, since a drawing labels its sheets and titles, not
+ * every annotation on them.
+ *
+ * Every level restated, since the app declares `font-size` individually. */
+.mk-article h1,
+.mk-article h2,
+.mk-article h3,
+.mk-article h4,
+.mk-article h5,
+.mk-article h6 {
+  font-weight: 600;
+  border-bottom: 0;
+  padding-bottom: 0;
+  color: var(--mk-color-accent);
+}
+
+/* The two label levels. Capitals are legible at this size and weight, and the wide
+   tracking reads as drafting rather than as shouting. */
+.mk-article h1,
+.mk-article h2 {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.mk-article h1 {
+  font-size: 1.5em;
+  padding-bottom: 0.4em;
+  border-bottom: 2px solid var(--mk-color-accent);
+  letter-spacing: 0.1em;
+}
+
+.mk-article h2 {
+  font-size: 1.15em;
+  margin-top: 2.5em;
+  padding-top: 0.5em;
+  border-top: 1px solid var(--mk-color-border);
+}
+
+/* Sentence case from here down, and at full size — an annotation is meant to be read,
+   not scanned as a label. */
+.mk-article h3 {
+  font-size: 1.1em;
+  letter-spacing: -0.005em;
+}
+
+.mk-article h4 {
+  font-size: 1em;
+}
+
+.mk-article h5,
+.mk-article h6 {
+  font-size: 1em;
+  color: var(--mk-color-muted);
+}
+
+/* Code and tables get an opaque backing, so the grid doesn't show through and make
+   them hard to read. This is the detail a texture theme has to get right. */
+.mk-article pre,
+.mk-article table,
+.mk-article blockquote {
+  background: rgb(255 255 255 / 82%);
+  backdrop-filter: blur(1px);
+}
+
+.mk-article pre {
+  border: 1px solid var(--mk-color-border);
+  border-left: 3px solid var(--mk-color-accent);
+}
+
+.mk-article code {
+  background: rgb(255 255 255 / 82%);
+  border: 1px solid var(--mk-color-border);
+  color: var(--mk-color-accent);
+}
+
+.mk-article pre code {
+  border: 0;
+  background: none;
+  color: var(--mk-color-text);
+}
+
+.mk-article blockquote {
+  border-left: 3px solid var(--mk-color-faint);
+  padding: 0.8em 1.1em;
+  color: var(--mk-color-muted);
+}
+
+/* Table headers as drafting labels, matching the headings. */
+/* Table headers stay labels — a column head *is* a label, and it's short enough that
+   capitals cost nothing. Kept at 0.85em with the muted ink darkened to body strength,
+   since 0.8em uppercase in a mid-grey was the least legible text on the page. */
+.mk-article th {
+  background: var(--mk-color-surface);
+  font-size: 0.85em;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--mk-color-text);
+}
+
+/* A dimension line rather than a divider: dashed, with end ticks. */
+.mk-article hr {
+  height: 0;
+  background: none;
+  border-top: 1px dashed var(--mk-color-faint);
+  position: relative;
+}
+
+.mk-article a {
+  color: var(--mk-color-accent);
+  text-decoration: none;
+  border-bottom: 1px solid rgb(28 95 168 / 40%);
+}
+
+.mk-article a:hover {
+  border-bottom-width: 2px;
+}
+
+/* Square bullets, as a technical document uses. */
+.mk-article ul {
+  list-style: square;
+}
+
+.mk-article ul ul {
+  list-style: none;
+}
+
+.mk-article ul ul > li::before {
+  content: "–";
+  display: inline-block;
+  width: 1.2em;
+  margin-left: -1.2em;
+  color: var(--mk-color-faint);
+}
+
+.mk-article strong {
+  color: var(--mk-color-text);
+  font-weight: 700;
+}
+
+.mk-article img {
+  border: 1px solid var(--mk-color-border);
+  background: rgb(255 255 255 / 82%);
+}
+
+/* Inline HTML ──────────────────────────────────────────────────────────────────
+ *
+ * The base sheet styles these from tokens; these keep them in the drafting voice, and
+ * give the ones that are boxes the same translucent backing as `pre` so the grid
+ * doesn't show through and muddy them. */
+
+.mk-article mark {
+  background: rgb(217 154 28 / 30%);
+  color: var(--mk-color-text);
+}
+
+.mk-article kbd {
+  background: rgb(255 255 255 / 82%);
+  border-color: var(--mk-color-border);
+  color: var(--mk-color-accent);
+}
+
+.mk-article details {
+  background: rgb(255 255 255 / 82%);
+  border-color: var(--mk-color-border);
+  border-left: 3px solid var(--mk-color-faint);
+  border-radius: 0;
+}
+
+.mk-article summary {
+  font-size: 0.85em;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mk-color-muted);
+}
+
+.mk-article em {
+  color: var(--mk-color-muted);
+  font-style: italic;
+}
+
+.mk-article del {
+  color: var(--mk-color-faint);
+}
+
+/* Ordered-list numerals as drafting callouts. */
+.mk-article ol > li::marker {
+  font-weight: 600;
+  color: var(--mk-color-accent);
+}
+
+.mk-article td {
+  color: var(--mk-color-text);
+}
+
+/* Superscripts as drafting callout numbers. */
+.mk-article sup {
+  color: var(--mk-color-accent);
+  font-weight: 600;
+}
+
+.mk-article sub {
+  color: var(--mk-color-muted);
+}
+
+.mk-article input[type="checkbox"] {
+  accent-color: var(--mk-color-accent);
+}

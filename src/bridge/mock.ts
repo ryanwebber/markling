@@ -90,14 +90,39 @@ function mockModified(): Record<string, number> {
   };
 }
 
+/**
+ * The bundled themes, read from the same files Rust embeds.
+ *
+ * `import.meta.glob` with `query: "?raw"` hands Vite the actual resource files, so the
+ * browser dev loop shows the themes that really ship — including new ones, with no list
+ * to update here. A hardcoded copy would drift the moment a palette was tuned, and the
+ * dev loop is where the picker is actually looked at.
+ *
+ * Keyed by filename to match `list_themes`, which returns the name as the identifier.
+ */
+const THEME_SOURCES: Record<string, string> = Object.fromEntries(
+  Object.entries(
+    import.meta.glob<string>("../../src-tauri/resources/themes/*.css", {
+      query: "?raw",
+      import: "default",
+      eager: true,
+    }),
+  ).map(([path, css]) => [path.split("/").pop() ?? path, css]),
+);
+
 export function createMockIpc(): Ipc {
   return createFakeIpc({
     files: FILES,
     modified: mockModified(),
+    themes: THEME_SOURCES,
     css: "/* mock custom.css — edits here aren't persisted */\n",
     // Open the demo folder so the browser dev loop shows a populated tree.
     launchPaths: ["/demo"],
     pickResult: ["/demo/notes.md"],
+    // There's no native layer to punch out to here, but the dev loop is where the
+    // toolbar is actually looked at — reporting false would hide the edit button
+    // during exactly the UI work that needs to see it.
+    editorAvailable: true,
   });
 }
 

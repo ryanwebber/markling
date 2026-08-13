@@ -37,6 +37,7 @@ import {
   anyTruncated,
   canGoBack,
   canGoForward,
+  canEditActive,
   isEmpty,
   sidebarVisible,
   visibleRows,
@@ -280,6 +281,7 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
   #activePath!: StoreController<Session, string | null>;
   #canBack!: StoreController<Session, boolean>;
   #canForward!: StoreController<Session, boolean>;
+  #canEdit!: StoreController<Session, boolean>;
   #modified!: StoreController<Session, number | null>;
   #documentReady!: StoreController<Session, boolean>;
   #contentWidth!: StoreController<Session, number | null>;
@@ -448,6 +450,7 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
     this.#activePath = new StoreController(this, store, (s) => s.activePath);
     this.#canBack = new StoreController(this, store, canGoBack);
     this.#canForward = new StoreController(this, store, canGoForward);
+    this.#canEdit = new StoreController(this, store, canEditActive);
     this.#modified = new StoreController(this, store, activeModified);
     this.#documentReady = new StoreController(this, store, activeDocumentComplete);
     this.#contentWidth = new StoreController(
@@ -610,6 +613,32 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
       return;
     }
     this.findOpen = true;
+  }
+
+  /**
+   * Open the jump list, for the keyboard shortcut and the menu bar.
+   *
+   * Anchored to the titlebar's outline button so it appears where clicking would have put
+   * it, rather than at a corner — the panel is a dropdown, and a dropdown with no visible
+   * origin reads as a dialog that has lost its parent.
+   *
+   * Falls back to the top-left of the content area if the button isn't rendered, which
+   * happens when the document isn't complete. The command's own `enabled` predicate makes
+   * that unreachable in practice; the fallback exists so this can't position off-screen.
+   */
+  openOutline(): void {
+    this.#outline = extractOutline(this.#article);
+
+    const button = this.renderRoot
+      .querySelector("mk-titlebar")
+      ?.shadowRoot?.querySelector(".outline");
+
+    const rect = button?.getBoundingClientRect();
+    this.panel = {
+      kind: "outline",
+      x: rect?.left ?? 12,
+      y: rect ? rect.bottom + 4 : 44,
+    };
   }
 
   /** Pointer rested on a link. Starts the hover-intent timer. */
@@ -792,7 +821,7 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
           .canGoBack=${this.#canBack.value}
           .canGoForward=${this.#canForward.value}
           .canShowOutline=${this.#canShowOutline()}
-          .canEdit=${this.#activePath.value !== null}
+          .canEdit=${this.#canEdit.value}
         >
           <!-- Annotates the filename in the titlebar's label row. Suppressed with
                nothing open, where there is no document to date. -->
@@ -1120,14 +1149,17 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
     scrollToElementId(event.detail.id);
   };
 
-  /** Themes plus a "Default" entry for the built-in look. */
+  /**
+   * The themes the picker shows.
+   *
+   * No synthetic "Default" cell: `default.css` is a real theme file that ships selected,
+   * so it appears in this list like any other and a null entry would duplicate it.
+   *
+   * The picker still handles `info: null` — that's the built-in fallback for a user who
+   * deleted `default.css` — but nothing constructs one here.
+   */
   #themeEntries(): ThemeEntry[] {
-    return [
-      // Null identifies no theme; the picker labels it "Default" and previews the
-      // tokens currently in effect.
-      { info: null, css: null },
-      ...this.#store.state.themes.map((info) => ({ info, css: info.previewCss })),
-    ];
+    return this.#store.state.themes.map((info) => ({ info, css: info.previewCss }));
   }
 
   #onThemeChoose = (event: CustomEvent<{ name: string | null }>): void => {

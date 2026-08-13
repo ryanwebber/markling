@@ -38,6 +38,14 @@ export interface Ipc {
   editUserStylesheet(): Promise<void>;
   /** Open a document in an external editor. */
   editDocument(path: string): Promise<void>;
+  /**
+   * Whether a named external editor is configured.
+   *
+   * False means `editDocument` would fall through to the OS default handler, which
+   * for markdown is often markling itself — so the UI hides its edit affordance
+   * rather than offering an action that appears to do nothing. See `editor.rs`.
+   */
+  editorAvailable(): Promise<boolean>;
   /** Show a path in the OS file manager. */
   revealInFileManager(path: string): Promise<void>;
   listThemes(): Promise<ThemeInfo[]>;
@@ -48,6 +56,14 @@ export interface Ipc {
   readPlugin(name: string): Promise<string>;
   /** Reveal the plugins folder, so the feature is findable at all. */
   revealPluginsDir(): Promise<string>;
+  /**
+   * Enable or disable native menu items, keyed by command id.
+   *
+   * The menu lives in Rust but every `enabled` predicate lives in the command registry, so
+   * this is how that knowledge reaches the menu bar. Batched: one state change costs one
+   * round-trip rather than one per item.
+   */
+  setMenuEnabled(enabled: Record<string, boolean>): Promise<void>;
   readSettings(): Promise<Settings>;
   writeSettings(settings: Settings): Promise<void>;
   takeLaunchPaths(): Promise<string[]>;
@@ -96,6 +112,8 @@ export function createTauriIpc(): Ipc {
 
     editDocument: (path) => call(() => invoke<void>("edit_document", { path })),
 
+    editorAvailable: () => call(() => invoke<boolean>("editor_available")),
+
     revealInFileManager: (path) =>
       call(async () => {
         const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
@@ -111,6 +129,9 @@ export function createTauriIpc(): Ipc {
     readPlugin: (name) => call(() => invoke<string>("read_plugin", { name })),
 
     revealPluginsDir: () => call(() => invoke<string>("reveal_plugins_dir")),
+
+    setMenuEnabled: (enabled) =>
+      call(() => invoke<void>("set_menu_enabled", { enabled })),
 
     readSettings: () => call(() => invoke<Settings>("read_settings")),
 

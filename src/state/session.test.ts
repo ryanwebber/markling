@@ -624,12 +624,87 @@ describe("preferences and themes", () => {
   });
 
   test("drops a stored theme that no longer exists", async () => {
-    // A theme deleted by hand must not leave the app pointing at a missing file.
+    // A theme deleted by hand must not leave the app pointing at a missing file. With
+    // `default.css` absent from this corpus there's nothing to fall back to, so the
+    // result is null.
     const h = createHarness({ themes: THEMES, settings: { theme: "gone.css" } });
 
     await h.actions.loadPreferences();
 
     expect(h.state().settings.theme).toBeNull();
+  });
+
+  test("lists the default theme first, then alphabetically", async () => {
+    // The picker renders in list order, so ordering is the wire contract — not a
+    // presentation detail. "Default" sorts fifth alphabetically among the bundled set,
+    // which is where nobody looks for the theme the app ships selected.
+    const h = createHarness({
+      themes: {
+        "zine.css": ":root {}",
+        "default.css": ":root {}",
+        "blueprint.css": ":root {}",
+      },
+    });
+
+    await h.actions.loadPreferences();
+
+    expect(h.state().themes.map((t) => t.name)).toEqual([
+      "default.css",
+      "blueprint.css",
+      "zine.css",
+    ]);
+  });
+
+  test("an unset theme resolves to the default theme", async () => {
+    // The app ships with an identity rather than with bare tokens: `default.css` is a
+    // real theme file that happens to be selected. Without this, a first launch would
+    // show the plain fallback palette and the accent, heading markers, and emphasis
+    // colours would never appear.
+    const h = createHarness({
+      themes: { ...THEMES, "default.css": ":root { --mk-color-accent: #0f7a86 }" },
+    });
+
+    await h.actions.loadPreferences();
+
+    expect(h.state().settings.theme).toBe("default.css");
+    expect(h.appliedTheme.at(-1)).toContain("#0f7a86");
+  });
+
+  test("falls back to no theme when the default file is missing", async () => {
+    // A user may delete it. `styles/tokens.css` still defines a complete palette, so
+    // the app degrades to a plainer look rather than to an unstyled page — but it must
+    // not point at a file that isn't there.
+    const h = createHarness({ themes: THEMES });
+
+    await h.actions.loadPreferences();
+
+    expect(h.state().settings.theme).toBeNull();
+  });
+
+  test("a stored theme still wins over the default", async () => {
+    // Resolution only fills an *unset* preference. A user who chose Nord must not be
+    // reset to the default on every launch.
+    const h = createHarness({
+      themes: { ...THEMES, "default.css": ":root { --mk-color-accent: #0f7a86 }" },
+      settings: { theme: "nord-dark.css" },
+    });
+
+    await h.actions.loadPreferences();
+
+    expect(h.state().settings.theme).toBe("nord-dark.css");
+  });
+
+  test("a stored theme that vanished falls back to the default", async () => {
+    // Two rules composing: the invalid choice is dropped, then the unset result
+    // resolves to the default — rather than leaving the user with no theme at all.
+    const h = createHarness({
+      themes: { ...THEMES, "default.css": ":root { --mk-color-accent: #0f7a86 }" },
+      settings: { theme: "deleted.css" },
+    });
+
+    await h.actions.loadPreferences();
+
+    expect(h.state().settings.theme).toBe("default.css");
   });
 
   test("themes are labelled from their filenames", async () => {
@@ -715,6 +790,29 @@ describe("preferences and themes", () => {
       editorCommand: null,
       contentWidth: null,
     });
+  });
+});
+
+describe("native menu commands", () => {
+  test("routes a menu selection to the injected handler", async () => {
+    // The menu is a surface onto the command registry, so the session's only job is to
+    // hand the id along — it deliberately knows nothing about what the ids mean.
+    const seen: string[] = [];
+    const h = createHarness({ runMenuCommand: (id) => seen.push(id) });
+    await h.actions.listen(h.events);
+
+    h.events.emit.onMenuCommand("nav.back");
+
+    expect(seen).toEqual(["nav.back"]);
+  });
+
+  test("does nothing when no handler is injected", async () => {
+    // The browser dev loop has no menu bar, so the handler is optional — an unhandled
+    // event must not throw and break the listener for every other native event.
+    const h = createHarness();
+    await h.actions.listen(h.events);
+
+    expect(() => h.events.emit.onMenuCommand("nav.back")).not.toThrow();
   });
 });
 
@@ -1048,6 +1146,49 @@ describe("editActiveDocument", () => {
     await h.actions.editActiveDocument();
 
     expect(h.state().notice).toContain("no such editor");
+  });
+});
+
+describe("editor availability", () => {
+  test("is read on boot", async () => {
+    const h = createHarness({ files: SAMPLE_FILES, editorAvailable: true });
+
+    await h.actions.loadPreferences();
+
+    expect(h.state().editorAvailable).toBe(true);
+  });
+
+  test("stays false when no editor is configured", async () => {
+    const h = createHarness({ files: SAMPLE_FILES, editorAvailable: false });
+
+    await h.actions.loadPreferences();
+
+    expect(h.state().editorAvailable).toBe(false);
+  });
+
+  test("assumes no editor when the check fails", async () => {
+    // Hiding a button that might have worked is better than showing one that
+    // silently doesn't, so an unreadable settings file resolves to unavailable.
+    const h = createHarness({ files: SAMPLE_FILES, editorAvailable: true });
+    h.ipc.failNext("editorAvailable", { kind: "io", message: "unreadable" });
+
+    await h.actions.loadPreferences();
+
+    expect(h.state().editorAvailable).toBe(false);
+  });
+
+  test("a failed check does not block the rest of preferences", async () => {
+    // The three boot reads share a Promise.all; a rejection must not lose the
+    // theme and width that loaded fine alongside it.
+    const h = createHarness({
+      files: SAMPLE_FILES,
+      settings: { contentWidth: 62 },
+    });
+    h.ipc.failNext("editorAvailable", { kind: "io", message: "unreadable" });
+
+    await h.actions.loadPreferences();
+
+    expect(h.state().settings.contentWidth).toBe(62);
   });
 });
 

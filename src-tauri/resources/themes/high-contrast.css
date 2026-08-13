@@ -1,0 +1,24 @@
+/* markling theme — High contrast
+ *
+ * Maximum legibility: pure black on white, heavy borders, no muted greys that
+ * drop below a 7:1 ratio. For bright rooms and for anyone who finds the default
+ * palette too soft.
+ */
+
+:root {
+  --mk-color-bg: #ffffff;
+  --mk-color-surface: #f0f0f0;
+  --mk-color-text: #000000;
+  --mk-color-muted: #333333;
+  --mk-color-faint: #595959;
+  --mk-color-border: #999999;
+  --mk-color-accent: #0000cc;
+  --mk-color-selection: rgb(0 0 204 / 16%);
+  --mk-color-code-bg: #f0f0f0;
+  --mk-color-danger: #b00000;
+
+  --mk-color-find: #ffff00;
+  --mk-color-find-text: #000000;
+  --mk-color-find-current: #ff8c00;
+  --mk-color-find-current-text: #000000;
+}

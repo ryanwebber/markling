@@ -145,6 +145,8 @@ export interface HarnessOptions extends FakeIpcOptions {
   /** Override the workspace provider, e.g. to test a lazy implementation. */
   workspace?: (ipc: FakeIpc) => WorkspaceProvider;
   openExternal?: (href: string) => Promise<void>;
+  /** Handler for native menu selections, if a test drives that path. */
+  runMenuCommand?: (id: string) => void;
   /** How many chunks the fake renderer emits. One by default. */
   renderChunks?: number;
   /** Set false to omit `renderProgressive`, exercising the fallback path. */
@@ -155,6 +157,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
   const {
     workspace: makeWorkspace,
     openExternal,
+    runMenuCommand,
     renderChunks,
     progressiveRender,
     ...ipcOptions
@@ -180,6 +183,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     renderer,
     scroll,
     openExternal,
+    runMenuCommand,
     // Injected rather than importing theme/stylesheet.ts, which needs a document.
     // That injection is why session tests can run in node at all.
     applyStylesheet: (css) => appliedCss.push(css),

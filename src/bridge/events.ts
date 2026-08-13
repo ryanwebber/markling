@@ -16,6 +16,7 @@ const EVENTS = {
   folderChanged: "markling://folder-changed",
   stylesheetChanged: "markling://stylesheet-changed",
   openRequested: "markling://open-requested",
+  menuCommand: "markling://menu-command",
 } as const;
 
 export interface NativeEventHandlers {
@@ -24,6 +25,13 @@ export interface NativeEventHandlers {
   onFolderChanged(path: string): void;
   onStylesheetChanged(): void;
   onOpenRequested(paths: string[]): void;
+  /**
+   * A native menu item was chosen, carrying its command id.
+   *
+   * The menu is a surface onto the command registry rather than a parallel set of
+   * actions, so the payload is an id and the frontend runs it — see `menu.rs`.
+   */
+  onMenuCommand(id: string): void;
 }
 
 export interface EventBridge {
@@ -48,6 +56,9 @@ export function createTauriEvents(): EventBridge {
         listen<{ paths: string[] }>(EVENTS.openRequested, (e) =>
           handlers.onOpenRequested(e.payload.paths),
         ),
+        // The payload is the bare id, not an object: `emit` serializes a `&str` as a
+        // JSON string.
+        listen<string>(EVENTS.menuCommand, (e) => handlers.onMenuCommand(e.payload)),
 
         // Tauri's own drag-drop event. Only the `drop` phase interests us;
         // `over`/`enter` drive hover affordances the shell handles itself.

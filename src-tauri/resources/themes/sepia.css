@@ -1,0 +1,29 @@
+/* markling theme — Sepia
+ *
+ * Themes are plain CSS files in this folder. Pick one from the toolbar; your
+ * custom.css is applied afterwards, so it always overrides the theme.
+ *
+ * Override *tokens* rather than styling elements directly. Tokens compose with the
+ * user's own rules; element selectors fight with them. Every token is listed in
+ * `--mk-*` form on :root — see the tokens the app ships with for the full set.
+ */
+
+:root {
+  --mk-color-bg: #f4ecd8;
+  --mk-color-surface: #ebe1c8;
+  --mk-color-text: #3b3222;
+  --mk-color-muted: #6b5d45;
+  --mk-color-faint: #8e7e61;
+  --mk-color-border: #ddd0b0;
+  --mk-color-accent: #88592a;
+  --mk-color-selection: rgb(138 90 43 / 14%);
+  --mk-color-code-bg: #e8dcc0;
+  --mk-color-danger: #9c3b28;
+
+  --mk-color-find: #e8c96a;
+  --mk-color-find-text: #3b3222;
+  --mk-color-find-current: #c98a2e;
+  --mk-color-find-current-text: #2a2318;
+
+  --mk-font-body: "Iowan Old Style", Palatino, Georgia, serif;
+}

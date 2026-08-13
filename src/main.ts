@@ -36,6 +36,7 @@ import { createMermaidPlugin } from "./plugins/mermaid.ts";
 import { createPluginRegistry } from "./plugins/registry.ts";
 import { createCommands } from "./state/app-commands.ts";
 import { createCommandRegistry, type CommandRegistry } from "./state/commands.ts";
+import { createMenuSync } from "./state/menu-sync.ts";
 import {
   createSessionActions,
   initialSession,
@@ -69,6 +70,10 @@ async function boot(): Promise<void> {
   // indirection breaks that cycle without making either side aware of the other's
   // construction order.
   let shell: MkApp | null = null;
+  // Assigned just below, once the registry exists. `actions` is constructed first because
+  // the commands are defined in terms of it, so the menu handler has to be late-bound —
+  // the same cycle the scroll port breaks the same way.
+  let runCommand: ((id: string) => void) | null = null;
   const scroll: ScrollPort = {
     get: () => shell?.scrollPort.get() ?? 0,
     set: (value) => shell?.scrollPort.set(value),
@@ -130,6 +135,7 @@ async function boot(): Promise<void> {
         window.open(href, "_blank", "noopener");
       }
     },
+    runMenuCommand: (id) => runCommand?.(id),
     // `openWindow` is deliberately omitted until the Rust state is window-scoped:
     // a second window today would clobber the first's watch set and both would
     // react to each other's file events. The action reports unavailability.
@@ -147,8 +153,33 @@ async function boot(): Promise<void> {
       // overlay.
       openPalette: () => shell?.openPalette(),
       openFind: () => shell?.openFind(),
+      openOutline: () => shell?.openOutline(),
     }),
   );
+
+  runCommand = (id) => {
+    commands.invoke(id);
+  };
+
+  // Keep the native menu bar's greyed-out states in step with the app.
+  //
+  // Subscribed to the store rather than pushed from each action: enablement depends on
+  // state (`canGoBack`, whether a document is open), and one subscription covers every way
+  // that state can change. The sync diffs internally, so this is cheap on notifications
+  // that don't affect the menu — which is most of them.
+  //
+  // Only in Tauri: there's no menu bar in the browser dev loop, and calling the command
+  // would reject.
+  if (tauri) {
+    const menu = createMenuSync({
+      commands,
+      apply: (enabled) => ipc.setMenuEnabled(enabled),
+    });
+    store.subscribe(() => menu.sync());
+    // Once up front: Rust builds every item enabled, so a document action has to be
+    // greyed out before the first paint rather than after the first state change.
+    menu.sync();
+  }
 
   // 4. Listeners BEFORE draining the launch queue.
   await actions.listen(events);

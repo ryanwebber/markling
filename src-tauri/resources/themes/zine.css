@@ -1,0 +1,349 @@
+/* markling theme — Zine
+ *
+ * Photocopied punk zine: near-black ground, one electric accent, headings *inverted* into
+ * solid blocks. Loud, flat, and deliberately unrefined — the opposite of Manuscript and
+ * Newsprint, which are the app's quiet paper themes.
+ *
+ * Distinctness is the point. The first version of this theme was cream paper with a warm
+ * red accent and a ~40rem measure, which is what Newsprint and Manuscript both are: three
+ * themes competing for one idea. This one moves to the other end — dark, high-contrast,
+ * blocky — so the editorial *layout* ideas below read as their own thing rather than as a
+ * third serif variation.
+ *
+ * ── Techniques worth stealing ────────────────────────────────────────────────
+ *
+ *   - **Inverted headings.** `background` on a heading plus a dark `color` turns it into
+ *     a printed block. Cheap, unmistakable, and the fastest way to make a page look
+ *     designed rather than styled.
+ *   - **Negative margins to break the measure**, so headings and rules hang outside the
+ *     text column. This is how print makes something feel large without scaling it.
+ *   - **`:has()` for contextual rules** — a paragraph *followed by* a list is styled as a
+ *     lead-in. Real cascade logic, no classes and no markdown changes.
+ *   - `box-shadow` as a highlighter behind link text, rather than an underline.
+ *
+ * Restyles elements directly, so it will conflict with a custom.css touching the same
+ * ones — yours wins, since custom.css is applied last.
+ */
+
+:root {
+  /* Flat near-black. Not a blue-black or a warm black — a photocopier's black. */
+  --mk-color-bg: #141414;
+  --mk-color-surface: #1e1e1e;
+  --mk-color-text: #f5f5f0;
+  --mk-color-muted: #a8a8a2;
+  --mk-color-faint: #85857f;
+  --mk-color-border: #333333;
+  /* Highlighter lime: one accent, used loudly and everywhere. A second hue would soften
+     the whole idea. */
+  --mk-color-accent: #d4ff3f;
+  --mk-color-selection: rgb(212 255 63 / 25%);
+  --mk-color-code-bg: #1a1a1a;
+  --mk-color-danger: #ff6b2c;
+
+  --mk-color-find: #4a5010;
+  --mk-color-find-text: #d4ff3f;
+  --mk-color-find-current: #d4ff3f;
+  --mk-color-find-current-text: #141414;
+
+  --mk-font-body:
+    "Helvetica Neue", "Inter", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --mk-content-width: 44rem;
+  --mk-line-height: 1.55;
+  /* Asymmetric: a wide left margin gives the page a spine for the accent bar. */
+  --mk-content-padding: 3rem 3rem 4rem 4.5rem;
+
+  /* A second accent, used only for the secondary heading level and inline code — enough
+     to keep h2 from being a smaller h1. */
+  --zn-cyan: #3fe0ff;
+}
+
+/* The spine ────────────────────────────────────────────────────────────────────
+ *
+ * A bar down the left of the text column, drawn with a border on the article rather than
+ * an extra element — a theme can't add elements, only style existing ones. */
+.mk-article {
+  border-left: 4px solid var(--mk-color-accent);
+}
+
+/* Headings ─────────────────────────────────────────────────────────────────────
+ *
+ * The top two levels are *inverted*: accent background, dark text, hanging outside the
+ * measure. That's the whole identity — a block of colour with words knocked out of it,
+ * the way a photocopied flyer sets a title.
+ *
+ * Every level restated, since the app declares `font-size` individually. */
+.mk-article h1,
+.mk-article h2,
+.mk-article h3,
+.mk-article h4,
+.mk-article h5,
+.mk-article h6 {
+  border-bottom: 0;
+  padding-bottom: 0;
+  line-height: 1.05;
+}
+
+.mk-article h1 {
+  font-size: 2.6em;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  text-transform: uppercase;
+  /* Knocked out of a solid block, breaking the measure on the left. */
+  background: var(--mk-color-accent);
+  color: var(--mk-color-bg);
+  padding: 0.25em 0.5em 0.3em;
+  margin-left: -1.75rem;
+  margin-bottom: 1.2em;
+  /* Tight to the block edge — a printed panel has no rounding. */
+  border-radius: 0;
+}
+
+.mk-article h2 {
+  font-size: 1.5em;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
+  background: var(--zn-cyan);
+  color: var(--mk-color-bg);
+  padding: 0.2em 0.5em 0.25em;
+  margin-left: -1rem;
+  margin-top: 2.4em;
+  /* An inline block, so the panel is only as wide as the words rather than the column —
+     which is what stops h2 reading as a full-width banner competing with h1. */
+  display: table;
+}
+
+/* Below h2 the blocks stop. Three stacked panels would be a poster, not a document. */
+.mk-article h3 {
+  font-size: 1.2em;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: var(--mk-color-accent);
+  margin-top: 2em;
+}
+
+/* The deep levels switch to a small underlined label — still loud, but out of the way. */
+.mk-article h4,
+.mk-article h5,
+.mk-article h6 {
+  font-size: 0.8125em;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--mk-color-accent);
+  margin-top: 2em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--mk-color-border);
+}
+
+/* Contextual styling with :has() ───────────────────────────────────────────────
+ *
+ * A paragraph immediately followed by a list is a lead-in, so it's set tighter and
+ * heavier. Real cascade logic — no classes in the markdown, nothing for the author to
+ * remember. Falls back harmlessly to a normal paragraph where `:has()` isn't supported. */
+.mk-article p:has(+ ul),
+.mk-article p:has(+ ol) {
+  margin-bottom: 0.5em;
+  font-weight: 700;
+}
+
+/* The paragraph after an h1 is a standfirst — the larger intro line under a headline. */
+.mk-article h1 + p {
+  font-size: 1.15em;
+  line-height: 1.45;
+  color: var(--mk-color-muted);
+  margin-bottom: 2em;
+}
+
+/* A pull quote: large, accent-coloured, no rail. */
+.mk-article blockquote {
+  border-left: 0;
+  margin: 2em 0 2em -1rem;
+  padding: 0;
+  font-size: 1.3em;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--mk-color-accent);
+  font-style: normal;
+}
+
+.mk-article blockquote p {
+  margin-bottom: 0.4em;
+}
+
+/* Nested quotes step back to body scale, or a quote-within-a-quote would be enormous. */
+.mk-article blockquote blockquote {
+  font-size: 0.78em;
+  color: var(--mk-color-muted);
+  margin-left: 1em;
+}
+
+/* Lists ────────────────────────────────────────────────────────────────────────
+ *
+ * A heavy accent slash instead of a bullet — a marker-pen tick. */
+.mk-article ul {
+  list-style: none;
+}
+
+.mk-article ul > li::before {
+  content: "▍";
+  display: inline-block;
+  width: 1.3em;
+  margin-left: -1.3em;
+  color: var(--mk-color-accent);
+  user-select: none;
+}
+
+.mk-article ul ul > li::before {
+  content: "▏";
+  color: var(--zn-cyan);
+}
+
+.mk-article ol > li::marker {
+  color: var(--mk-color-accent);
+  font-weight: 800;
+}
+
+.mk-article input[type="checkbox"] {
+  accent-color: var(--mk-color-accent);
+}
+
+/* Code ─────────────────────────────────────────────────────────────────────────
+ *
+ * The one place the shouting stops — code has to be readable. Cyan on a flat inset, no
+ * rounding. */
+.mk-article code {
+  background: var(--mk-color-code-bg);
+  border: 1px solid var(--mk-color-border);
+  border-radius: 0;
+  color: var(--zn-cyan);
+  font-size: 0.875em;
+}
+
+.mk-article pre {
+  background: var(--mk-color-code-bg);
+  border: 1px solid var(--mk-color-border);
+  border-left: 4px solid var(--zn-cyan);
+  border-radius: 0;
+  margin-left: -1rem;
+}
+
+.mk-article pre code {
+  border: 0;
+  background: none;
+  color: var(--mk-color-text);
+}
+
+/* Links get a highlighter swipe rather than an underline — set behind the text with an
+   inset shadow, which is the editorial way to mark a link without recolouring it. */
+.mk-article a {
+  color: var(--mk-color-text);
+  text-decoration: none;
+  box-shadow: inset 0 -0.3em 0 rgb(212 255 63 / 35%);
+}
+
+.mk-article a:hover {
+  box-shadow: inset 0 -1em 0 rgb(212 255 63 / 35%);
+}
+
+/* A heavy rule breaking the measure on both sides. */
+.mk-article hr {
+  height: 4px;
+  background: var(--mk-color-accent);
+  margin: 3em -1rem 3em -1.75rem;
+}
+
+/* Tables ───────────────────────────────────────────────────────────────────────
+ *
+ * Header inverted, matching the headings. */
+.mk-article th {
+  background: var(--mk-color-accent);
+  color: var(--mk-color-bg);
+  border-color: var(--mk-color-border);
+  font-size: 0.78em;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.mk-article td {
+  border-color: var(--mk-color-border);
+}
+
+.mk-article strong {
+  color: var(--mk-color-accent);
+  font-weight: 800;
+}
+
+.mk-article em {
+  color: var(--zn-cyan);
+  font-style: italic;
+}
+
+.mk-article del {
+  color: var(--mk-color-faint);
+}
+
+/* Inline HTML ──────────────────────────────────────────────────────────────────
+ *
+ * The base sheet styles these from tokens; these keep them in the zine's voice. */
+
+/* A marker swipe, matching the links. */
+.mk-article mark {
+  background: none;
+  box-shadow: inset 0 -0.45em 0 rgb(212 255 63 / 45%);
+  color: var(--mk-color-text);
+  padding: 0;
+}
+
+/* Keys inverted, like the headings — small and solid. */
+.mk-article kbd {
+  border: 0;
+  border-radius: 0;
+  background: var(--mk-color-text);
+  color: var(--mk-color-bg);
+  font-family: inherit;
+  font-size: 0.72em;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 0.15em 0.4em;
+}
+
+.mk-article sub,
+.mk-article sup {
+  font-weight: 800;
+  color: var(--mk-color-accent);
+}
+
+/* A sidebar box, ruled top and bottom in the accent. */
+.mk-article details {
+  border: 0;
+  border-top: 3px solid var(--mk-color-accent);
+  border-bottom: 3px solid var(--mk-color-accent);
+  border-radius: 0;
+  background: none;
+  margin-left: -1rem;
+  padding: 0.8em 0;
+}
+
+.mk-article summary {
+  font-size: 0.8125em;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--mk-color-accent);
+}
+
+.mk-article summary::marker {
+  color: var(--mk-color-accent);
+}
+
+/* Images get a hard accent frame — a photocopied cutout. */
+.mk-article img {
+  border: 2px solid var(--mk-color-accent);
+  border-radius: 0;
+  margin-left: -1rem;
+  width: calc(100% + 1rem);
+}

@@ -1,0 +1,275 @@
+/* markling theme — Gruvbox dark
+ *
+ * Warm, retro, high contrast. Based on the Gruvbox colour scheme.
+ *
+ * Gruvbox is often reduced to "brown and yellow", which wastes it — the palette has a
+ * full set of bright accents (red, green, yellow, blue, purple, aqua, orange) designed
+ * to sit together on the same warm base. This theme uses all of them, one per role, so
+ * the page reads as a complete scheme rather than a monochrome wash.
+ *
+ * ── Techniques worth stealing ────────────────────────────────────────────────
+ *
+ *   - **Boxed headings.** A tinted background plus a left rail turns a heading into an
+ *     object rather than just larger text — it suits a high-contrast palette, where a
+ *     bare colour change can be too loud.
+ *   - **A hue per structural role**, cycling through the palette by heading level. With
+ *     seven accents available, using one is the waste.
+ *   - `color-mix()` derives the heading tints from the accents themselves, so changing
+ *     an accent updates its tint automatically.
+ *
+ * Restyles elements directly, so it will conflict with a custom.css touching the same
+ * ones — yours wins, since custom.css is applied last.
+ */
+
+:root {
+  /* Gruvbox dark hard base, with the standard surface ramp above it. */
+  --mk-color-bg: #282828;
+  --mk-color-surface: #32302f;
+  --mk-color-text: #ebdbb2;
+  --mk-color-muted: #bdae93;
+  --mk-color-faint: #a89984;
+  --mk-color-border: #3c3836;
+  --mk-color-accent: #83a598;
+  --mk-color-selection: rgb(131 165 152 / 20%);
+  --mk-color-code-bg: #1d2021;
+  --mk-color-danger: #fb4934;
+
+  --mk-color-find: #665c1e;
+  --mk-color-find-text: #fbf1c7;
+  --mk-color-find-current: #fabd2f;
+  --mk-color-find-current-text: #282828;
+
+  /* The bright accents, by role. These are the canonical Gruvbox values. */
+  --gb-red: #fb4934;
+  --gb-green: #b8bb26;
+  --gb-yellow: #fabd2f;
+  --gb-blue: #83a598;
+  --gb-purple: #d3869b;
+  --gb-aqua: #8ec07c;
+  --gb-orange: #fe8019;
+  /* A deeper surface for insets, from the "hard" variant. */
+  --gb-deep: #1d2021;
+}
+
+/* Headings ─────────────────────────────────────────────────────────────────────
+ *
+ * The top two levels are *boxed* — a tint of their own hue plus a left rail — which is
+ * what makes a high-contrast palette usable at heading scale: a bare bright colour on
+ * a warm base shouts, while the same colour as a tinted block reads as structure.
+ *
+ * Each level restated because the app declares `font-size` individually. */
+.mk-article h1,
+.mk-article h2,
+.mk-article h3,
+.mk-article h4,
+.mk-article h5,
+.mk-article h6 {
+  font-weight: 700;
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.mk-article h1 {
+  font-size: 1.75em;
+  color: var(--gb-yellow);
+  /* The tint is derived from the accent, so changing the accent changes the box. */
+  background: color-mix(in srgb, var(--gb-yellow) 12%, transparent);
+  border-left: 3px solid var(--gb-yellow);
+  padding: 0.35em 0.6em;
+  margin-bottom: 1.2em;
+}
+
+.mk-article h2 {
+  font-size: 1.35em;
+  color: var(--gb-orange);
+  background: color-mix(in srgb, var(--gb-orange) 10%, transparent);
+  border-left: 3px solid var(--gb-orange);
+  padding: 0.3em 0.6em;
+  margin-top: 2.2em;
+}
+
+/* Below h2 the boxes stop and colour alone carries the level — stacked boxes would read
+   as a list of banners rather than as a hierarchy. */
+.mk-article h3 {
+  font-size: 1.15em;
+  color: var(--gb-aqua);
+}
+
+.mk-article h4 {
+  font-size: 1em;
+  color: var(--gb-green);
+}
+
+.mk-article h5,
+.mk-article h6 {
+  font-size: 1em;
+  color: var(--mk-color-muted);
+}
+
+/* Emphasis ─────────────────────────────────────────────────────────────────────
+ *
+ * Orange for bold, purple for italic: one warm, one cool, both bright enough to read
+ * against the base. */
+.mk-article strong {
+  color: var(--gb-orange);
+  font-weight: 700;
+}
+
+.mk-article em {
+  color: var(--gb-purple);
+}
+
+.mk-article del {
+  color: var(--mk-color-faint);
+}
+
+/* Links in blue, the palette's coolest accent — so they stand apart from the warm
+   emphasis colours rather than competing with them. */
+.mk-article a {
+  color: var(--gb-blue);
+  text-decoration: none;
+  border-bottom: 1px solid rgb(131 165 152 / 45%);
+}
+
+.mk-article a:hover {
+  border-bottom-color: var(--gb-blue);
+  background: rgb(131 165 152 / 12%);
+}
+
+/* Code ─────────────────────────────────────────────────────────────────────────
+ *
+ * On the deeper "hard" surface, which is the recessed depth Gruvbox provides for exactly
+ * this — an inset rather than another shade of the same brown. */
+.mk-article code {
+  background: var(--gb-deep);
+  border: 1px solid var(--mk-color-border);
+  color: var(--gb-aqua);
+}
+
+.mk-article pre {
+  background: var(--gb-deep);
+  border: 1px solid var(--mk-color-border);
+  border-left: 3px solid var(--gb-green);
+}
+
+.mk-article pre code {
+  border: 0;
+  background: none;
+  color: var(--mk-color-text);
+}
+
+/* A quote takes purple — the one accent not otherwise used for structure, so it reads
+   as a distinct kind of content. */
+.mk-article blockquote {
+  border-left: 3px solid var(--gb-purple);
+  background: color-mix(in srgb, var(--gb-purple) 8%, transparent);
+  padding: 0.7em 1.1em;
+  color: var(--mk-color-muted);
+  font-style: normal;
+}
+
+/* Lists ────────────────────────────────────────────────────────────────────────
+ *
+ * A hue and a glyph per depth. */
+.mk-article ul {
+  list-style: none;
+}
+
+.mk-article ul > li::before {
+  content: "▸";
+  display: inline-block;
+  width: 1.3em;
+  margin-left: -1.3em;
+  color: var(--gb-orange);
+  user-select: none;
+}
+
+.mk-article ul ul > li::before {
+  content: "▪";
+  color: var(--gb-aqua);
+}
+
+.mk-article ul ul ul > li::before {
+  content: "·";
+  color: var(--mk-color-faint);
+}
+
+.mk-article ol > li::marker {
+  color: var(--gb-yellow);
+  font-weight: 700;
+}
+
+.mk-article input[type="checkbox"] {
+  accent-color: var(--gb-green);
+}
+
+/* Tables ───────────────────────────────────────────────────────────────────────
+ *
+ * Header in yellow on the raised surface, matching the h1 box. */
+.mk-article th {
+  background: var(--mk-color-surface);
+  border-color: var(--mk-color-border);
+  color: var(--gb-yellow);
+  letter-spacing: 0.03em;
+}
+
+.mk-article td {
+  border-color: var(--mk-color-border);
+}
+
+/* A rule that runs through the warm end of the palette — retro, and a reminder of how
+   many colours this scheme actually has. */
+.mk-article hr {
+  height: 2px;
+  background: linear-gradient(
+    to right,
+    var(--gb-red),
+    var(--gb-orange),
+    var(--gb-yellow),
+    var(--gb-green),
+    var(--gb-aqua)
+  );
+  opacity: 0.55;
+}
+
+/* Inline HTML ──────────────────────────────────────────────────────────────────
+ *
+ * The base sheet styles these from tokens; these keep them in the palette. */
+.mk-article mark {
+  background: rgb(250 189 47 / 25%);
+  color: var(--gb-yellow);
+}
+
+.mk-article kbd {
+  background: var(--gb-deep);
+  border-color: var(--mk-color-border);
+  border-bottom-color: var(--gb-orange);
+  color: var(--gb-orange);
+}
+
+.mk-article details {
+  background: var(--mk-color-surface);
+  border-color: var(--mk-color-border);
+  border-left: 3px solid var(--gb-aqua);
+}
+
+.mk-article summary {
+  color: var(--gb-aqua);
+  font-weight: 700;
+}
+
+.mk-article summary::marker {
+  color: var(--gb-aqua);
+}
+
+.mk-article sup {
+  color: var(--gb-green);
+}
+
+.mk-article sub {
+  color: var(--gb-blue);
+}
+
+.mk-article img {
+  border: 1px solid var(--mk-color-border);
+}

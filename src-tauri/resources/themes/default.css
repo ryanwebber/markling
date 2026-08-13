@@ -1,0 +1,228 @@
+/* markling theme — Default
+ *
+ * The theme markling ships selected. It's a real theme file like any other, so it's
+ * also the best starting point for writing your own: copy it, rename it, and edit.
+ *
+ * `styles/tokens.css` inside the app still defines a complete palette, which is what
+ * you get if this file is deleted — a plain, working fallback. This file is the
+ * *identity* on top of that: a teal accent, a small marker hung beside headings, and
+ * colour on bold and italic. Restrained on purpose. A default theme has to stay out of
+ * the way of documents it has never seen.
+ *
+ * ── Techniques worth stealing ────────────────────────────────────────────────
+ *
+ *   - **Light *and* dark in one file.** The `@media (prefers-color-scheme: dark)` block
+ *     near the bottom is not optional for a theme that sets colours: without it, the
+ *     light palette would override the app's dark palette and dark mode would come out
+ *     white. Every colour set at `:root` needs a counterpart there.
+ *   - **Markers hung in the margin.** `position: absolute` with `right: 100%` puts a
+ *     glyph outside the text column, so heading text stays aligned with body text
+ *     instead of being pushed right.
+ *   - **Colour as a second axis of emphasis.** Bold and italic already differ in weight
+ *     and slope; a hue makes them scannable without raising their volume.
+ */
+
+:root {
+  --mk-color-bg: #fdfcfa;
+  --mk-color-surface: #f4f3f0;
+  --mk-color-text: #1b1b19;
+  --mk-color-muted: #6a6a64;
+  --mk-color-faint: #94948c;
+  --mk-color-border: #e3e2dd;
+
+  /* Teal rather than a generic blue: it reads as considered rather than default, and
+     it's far enough from the amber and violet below that all three coexist. */
+  --mk-color-accent: #0f7a86;
+  --mk-color-selection: rgb(15 122 134 / 14%);
+  --mk-color-code-bg: #f1f0ec;
+  --mk-color-danger: #a3402f;
+
+  --mk-color-find: #ffe89a;
+  --mk-color-find-text: #1b1b19;
+  --mk-color-find-current: #f0a02a;
+  --mk-color-find-current-text: #1b1b19;
+
+  /* Theme-local. Emphasis colours, kept here so the pair is legible as a pair. */
+  --mk-strong: #9a5b18;
+  --mk-em: #6d4bb8;
+  /* The heading marker, tinted per level below. */
+  --mk-marker: #0f7a86;
+}
+
+/* Heading markers ──────────────────────────────────────────────────────────────
+ *
+ * A single small bar hung in the left margin, fading by level. Three levels only:
+ * `h4`–`h6` are rare and already small, and marking every level turns a quiet cue into
+ * a pattern that competes with the text.
+ *
+ * Hung outside the measure rather than inset, so heading text lines up with the
+ * paragraphs beneath it — an indented heading looks like a mistake. */
+.mk-article h1,
+.mk-article h2,
+.mk-article h3 {
+  position: relative;
+}
+
+.mk-article h1::before,
+.mk-article h2::before,
+.mk-article h3::before {
+  content: "▌";
+  position: absolute;
+  right: 100%;
+  margin-right: 0.4em;
+  color: var(--mk-marker);
+  /* Decoration, not content: copying a heading shouldn't pick the bar up. */
+  user-select: none;
+  /* Keeps the bar optically aligned with the cap height rather than the line box. */
+  line-height: 1.15;
+}
+
+/* The fade. Full strength for the title, quieter as the level deepens — so the level
+   is legible from the marker alone, at a glance, without reading the type size. */
+.mk-article h2::before {
+  opacity: 0.62;
+}
+
+.mk-article h3::before {
+  opacity: 0.38;
+}
+
+/* The app rules off `h1` and `h2`. With a marker beside them, two cues per heading is
+   one too many — so `h2` keeps the marker and loses the rule, while `h1` keeps both,
+   since a document title earns the extra weight. */
+.mk-article h2 {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+/* Emphasis ─────────────────────────────────────────────────────────────────────
+ *
+ * Weight and slope already distinguish these; the hue is what makes them findable when
+ * skimming. Both are dark enough to read as text rather than as links — the accent is
+ * reserved for things you can click. */
+.mk-article strong {
+  color: var(--mk-strong);
+}
+
+.mk-article em {
+  color: var(--mk-em);
+}
+
+/* Code ─────────────────────────────────────────────────────────────────────────
+ *
+ * A hairline and a tint of the accent, so inline code reads as a distinct object
+ * rather than as differently-shaped prose. */
+.mk-article code {
+  border: 1px solid rgb(15 122 134 / 16%);
+  color: #0c5f69;
+}
+
+.mk-article pre {
+  border: 1px solid var(--mk-color-border);
+  /* A rail marking the block's extent, the one place the accent appears at full
+     strength outside a link. */
+  border-left: 2px solid var(--mk-color-accent);
+}
+
+.mk-article pre code {
+  border: 0;
+  color: var(--mk-color-text);
+}
+
+/* Quotes get the accent rail too, at a lower strength — same visual family as a code
+   block, since both are set-apart material. */
+.mk-article blockquote {
+  border-left: 2px solid rgb(15 122 134 / 40%);
+}
+
+/* Bullets in the accent. One character, and it ties the list to the rest of the
+   palette; the browser's default disc belongs to no theme. */
+.mk-article ul {
+  list-style: none;
+}
+
+.mk-article ul > li::before {
+  content: "•";
+  display: inline-block;
+  width: 1.2em;
+  margin-left: -1.2em;
+  color: var(--mk-color-accent);
+  user-select: none;
+}
+
+.mk-article ul ul > li::before {
+  content: "◦";
+  color: var(--mk-color-faint);
+}
+
+.mk-article ol > li::marker {
+  color: var(--mk-color-accent);
+}
+
+/* Task lists match, rather than showing an OS-blue control on a teal page. */
+.mk-article input[type="checkbox"] {
+  accent-color: var(--mk-color-accent);
+}
+
+/* A rule that fades out at both ends, rather than a hard line across the measure. */
+.mk-article hr {
+  height: 1px;
+  background: linear-gradient(
+    to right,
+    transparent,
+    var(--mk-color-border) 15%,
+    var(--mk-color-border) 85%,
+    transparent
+  );
+}
+
+/* Table headers take the accent, which is the cheapest way to make a table read as
+   structured data rather than as text in a grid. */
+.mk-article th {
+  color: var(--mk-color-accent);
+}
+
+/* Dark ─────────────────────────────────────────────────────────────────────────
+ *
+ * Required, not optional. A theme is applied *over* the app's own stylesheet, so a
+ * colour set only at `:root` above would win in dark mode too and the page would come
+ * out light. Every colour declared above needs a counterpart here.
+ *
+ * The hues are the same; the lightness is inverted. Accents are brightened rather than
+ * merely lightened, because a mid-tone that reads as rich on white goes muddy on
+ * near-black. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --mk-color-bg: #17181c;
+    --mk-color-surface: #1f2026;
+    --mk-color-text: #e4e4de;
+    --mk-color-muted: #9d9d95;
+    --mk-color-faint: #70706a;
+    --mk-color-border: #2b2c33;
+
+    --mk-color-accent: #5ec8d4;
+    --mk-color-selection: rgb(94 200 212 / 18%);
+    --mk-color-code-bg: #212228;
+    --mk-color-danger: #e08b7b;
+
+    --mk-color-find: #5d4f2a;
+    --mk-color-find-text: #f5efdc;
+    --mk-color-find-current: #d99a2e;
+    --mk-color-find-current-text: #17181c;
+
+    --mk-strong: #e0a458;
+    --mk-em: #b79cf0;
+    --mk-marker: #5ec8d4;
+  }
+
+  /* Restated with the dark accent: the light values are baked into these rgba()
+     literals, which `var()` can't reach inside. */
+  .mk-article code {
+    border-color: rgb(94 200 212 / 22%);
+    color: #8fdae3;
+  }
+
+  .mk-article blockquote {
+    border-left-color: rgb(94 200 212 / 40%);
+  }
+}

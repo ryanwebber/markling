@@ -202,12 +202,21 @@ const DEFAULT_DARK: ThemePreview = {
   border: "#2e2e2c",
 };
 
+/**
+ * Whether the system is asking for a dark appearance.
+ *
+ * Guarded on `matchMedia` existing, since this module is imported in node tests.
+ */
+function prefersDark(): boolean {
+  return (
+    typeof matchMedia === "function" &&
+    matchMedia("(prefers-color-scheme: dark)").matches
+  );
+}
+
 /** Which built-in palette is in effect, by system preference. */
 export function defaultPalette(): ThemePreview {
-  const dark =
-    typeof matchMedia === "function" &&
-    matchMedia("(prefers-color-scheme: dark)").matches;
-  return dark ? DEFAULT_DARK : DEFAULT_LIGHT;
+  return prefersDark() ? DEFAULT_DARK : DEFAULT_LIGHT;
 }
 
 /**
@@ -217,6 +226,13 @@ export function defaultPalette(): ThemePreview {
  * handful of custom properties, and anything a theme doesn't declare falls back to
  * the built-in palette — which is what a theme actually inherits, since themes are
  * layered over the defaults rather than replacing them.
+ *
+ * **Scheme-aware.** A theme may ship light and dark palettes in one file, with the dark
+ * one inside `@media (prefers-color-scheme: dark)`. Scanning the whole file would take
+ * whichever declaration came first — which for `default.css` meant previewing a
+ * near-white swatch while the app rendered near-black. So under a dark system
+ * preference the media block is read *first*, and the light block is the fallback for
+ * anything it omits, exactly as the cascade would resolve it.
  *
  * Pass `null` for the built-in look itself.
  */
@@ -229,9 +245,17 @@ export function extractPreview(css: string | null): ThemePreview {
   // instead of the live declaration.
   const source = css.replace(/\/\*[\s\S]*?\*\//g, "");
 
+  // Split the sheet into "declarations that apply under the active scheme, in priority
+  // order". A theme with no dark block yields one usable scope, so nothing changes for
+  // the themes that don't have one.
+  const scopes = prefersDark() ? [darkScopeOf(source), source] : [source];
+
   const read = (token: string, fallback: string): string => {
-    const match = new RegExp(`--mk-${token}\\s*:\\s*([^;}]+)`).exec(source);
-    return match?.[1].trim() ?? fallback;
+    for (const scope of scopes) {
+      const match = new RegExp(`--mk-${token}\\s*:\\s*([^;}]+)`).exec(scope);
+      if (match) return match[1].trim();
+    }
+    return fallback;
   };
 
   return {
@@ -242,6 +266,33 @@ export function extractPreview(css: string | null): ThemePreview {
     accent: read("color-accent", base.accent),
     border: read("color-border", base.border),
   };
+}
+
+/**
+ * The contents of a `prefers-color-scheme: dark` block, or "" when there isn't one.
+ *
+ * Brace-counted rather than matched with a regex: the block contains nested rules, and
+ * `\{[\s\S]*?\}` would stop at the first inner closing brace — capturing only the
+ * `:root` declarations and silently dropping any element rules after it.
+ */
+function darkScopeOf(source: string): string {
+  const start = source.search(/@media[^{]*prefers-color-scheme:\s*dark[^{]*\{/);
+  if (start === -1) return "";
+
+  const open = source.indexOf("{", start);
+  let depth = 0;
+
+  for (let i = open; i < source.length; i++) {
+    if (source[i] === "{") depth += 1;
+    else if (source[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return source.slice(open + 1, i);
+    }
+  }
+
+  // Unbalanced braces — a malformed theme. Returning what we have beats throwing and
+  // emptying the picker.
+  return source.slice(open + 1);
 }
 
 declare global {

@@ -1,0 +1,374 @@
+/* markling theme — Neon terminal
+ *
+ * A cyberpunk take on terminal markdown readers like Glow: everything monospace,
+ * every heading the same size, and structure carried by colour and leading glyphs
+ * instead of type scale.
+ *
+ * ── This theme is different ──────────────────────────────────────────────────
+ *
+ * Most themes here only override `--mk-*` tokens, which is the recommended pattern
+ * because tokens compose with your custom.css instead of fighting it. This one goes
+ * further and restyles elements directly, to show what a theme *can* do:
+ *
+ *   - equal heading sizes, with level shown by a leading marker
+ *   - generated content (::before) standing in for the markdown syntax
+ *   - a background colour behind inline text
+ *   - borders and glow effects
+ *
+ * That means it will conflict with a custom.css that touches the same elements —
+ * yours still wins, since custom.css is applied after any theme. If you only want
+ * to recolour markling, copy a simpler theme instead.
+ *
+ * Selectors are scoped to `.mk-article` to match the app's own rules. Anything less
+ * specific loses; anything more is unnecessary.
+ */
+
+:root {
+  /* Deep blue-black, the way a terminal looks with transparency turned off. */
+  --mk-color-bg: #0b0f1a;
+  --mk-color-surface: #131a2b;
+  --mk-color-text: #c8d6e5;
+  --mk-color-muted: #7d8fa8;
+  --mk-color-faint: #566883;
+  --mk-color-border: #1f2b45;
+  /* Cyan: the classic terminal accent, and the brightest thing on screen. */
+  --mk-color-accent: #22d3ee;
+  --mk-color-selection: rgb(34 211 238 / 20%);
+  --mk-color-code-bg: #111827;
+  --mk-color-danger: #ff5fbf;
+
+  --mk-color-find: #4a1f3d;
+  --mk-color-find-text: #ffd34d;
+  --mk-color-find-current: #ffd34d;
+  --mk-color-find-current-text: #0b0f1a;
+
+  /* Monospace everywhere — the defining move. A terminal has one face, so body
+     text, headings, and code all share it. */
+  --mk-font-body: var(--mk-font-mono);
+  --mk-line-height: 1.7;
+
+  /* Narrower measure: monospace is wider per character, so the same rem width
+     yields a longer line than a proportional face would. */
+  --mk-content-width: 40rem;
+
+  /* Theme-local variables. Not part of the app's token set — just a way to keep the
+     palette in one place within this file.
+     ──────────────────────────────────────────────────────────────────────────────
+     Three hues only: cyan, pink, yellow. That restraint *is* the identity — it's the
+     CRT/vapourwave triad, and holding to three keeps the theme recognisable at a
+     glance instead of blurring into a general-purpose dark palette.
+     Deliberately disjoint from the default theme's teal/amber/violet, so the two
+     don't read as variations on each other. */
+  --neon-cyan: #22d3ee;
+  --neon-pink: #ff5fbf;
+  --neon-yellow: #ffd34d;
+}
+
+/* Headings ─────────────────────────────────────────────────────────────────────
+ *
+ * All one size, as in a terminal. Level is carried by a leading block glyph and a
+ * colour, which is exactly the trick Glow uses: with no type scale available, the
+ * marker becomes the hierarchy.
+ *
+ * `font-size` must be restated for every level — the app sets each individually, so
+ * a single grouped rule wouldn't override them. */
+.mk-article h1,
+.mk-article h2,
+.mk-article h3,
+.mk-article h4,
+.mk-article h5,
+.mk-article h6 {
+  font-size: 1em;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  /* The app underlines h1 and h2; a terminal reader wouldn't. */
+  border-bottom: 0;
+  padding-bottom: 0;
+  margin: 2em 0 0.75em;
+  text-transform: none;
+}
+
+/* The leading marker. `::before` generates it, so the document's text is untouched
+   and copying a heading doesn't pick up decoration. */
+.mk-article h1::before,
+.mk-article h2::before,
+.mk-article h3::before,
+.mk-article h4::before,
+.mk-article h5::before,
+.mk-article h6::before {
+  display: inline-block;
+  margin-right: 0.6em;
+  font-weight: 700;
+  /* Fixed width so heading text starts at the same column regardless of level —
+     ragged left edges are what make a flat hierarchy hard to scan. */
+  min-width: 2.5em;
+}
+
+/* One glyph per level, growing wider as the level deepens. Colour reinforces it, since
+   in a terminal colour is free and size is not.
+
+   Three hues across six levels, so they cycle: cyan, pink, yellow, then the same three
+   at reduced opacity. The repeat is deliberate — the marker *width* already gives the
+   exact level, so colour only needs to say "how deep, roughly", and a fourth and fifth
+   hue would dilute the triad the theme is built on. */
+.mk-article h1 {
+  color: var(--neon-cyan);
+  text-shadow: 0 0 12px rgb(34 211 238 / 45%);
+}
+
+.mk-article h1::before {
+  content: "▒";
+  color: var(--neon-cyan);
+  text-shadow: 0 0 10px rgb(34 211 238 / 60%);
+}
+
+.mk-article h2 {
+  color: var(--neon-pink);
+}
+
+.mk-article h2::before {
+  content: "▒ ▒";
+  color: var(--neon-pink);
+  text-shadow: 0 0 8px rgb(255 95 191 / 45%);
+}
+
+.mk-article h3 {
+  color: var(--neon-yellow);
+}
+
+.mk-article h3::before {
+  content: "▒ ▒ ▒";
+  color: var(--neon-yellow);
+}
+
+/* The second turn of the cycle, dimmed — so a deep heading still reads as a heading
+   without competing with the three above it. */
+.mk-article h4 {
+  color: var(--neon-cyan);
+  opacity: 0.72;
+}
+
+.mk-article h4::before {
+  content: "▒ ▒ ▒ ▒";
+  color: var(--neon-cyan);
+}
+
+.mk-article h5 {
+  color: var(--neon-pink);
+  opacity: 0.72;
+}
+
+.mk-article h5::before {
+  content: "▒ ▒ ▒ ▒ ▒";
+  color: var(--neon-pink);
+}
+
+.mk-article h6 {
+  color: var(--mk-color-muted);
+}
+
+.mk-article h6::before {
+  content: "▒ ▒ ▒ ▒ ▒ ▒";
+  color: var(--mk-color-faint);
+}
+
+/* Links ────────────────────────────────────────────────────────────────────────
+ *
+ * Bracketed the way a terminal reader renders them, since underlines alone read as
+ * faint against a dark background. */
+.mk-article a {
+  color: var(--neon-cyan);
+  text-decoration: none;
+  border-bottom: 1px dotted rgb(34 211 238 / 50%);
+}
+
+.mk-article a:hover {
+  background: rgb(34 211 238 / 12%);
+  border-bottom-color: var(--neon-cyan);
+}
+
+/* Inline code ──────────────────────────────────────────────────────────────────
+ *
+ * A background swatch behind the text, which is the terminal equivalent of a
+ * different typeface — the face is already the same. */
+.mk-article code {
+  background: rgb(34 211 238 / 10%);
+  border: 1px solid rgb(34 211 238 / 22%);
+  color: var(--neon-cyan);
+}
+
+.mk-article pre {
+  border: 1px solid var(--mk-color-border);
+  /* A left rail, as a terminal reader marks a block. */
+  border-left: 2px solid var(--neon-cyan);
+}
+
+.mk-article pre code {
+  border: 0;
+  background: none;
+  color: var(--mk-color-text);
+}
+
+/* Block quotes ─────────────────────────────────────────────────────────────────
+ *
+ * Glow prefixes quoted lines with a vertical bar and dims them. The app already
+ * draws a left border; this brightens it and adds the dim. */
+.mk-article blockquote {
+  border-left: 2px solid var(--neon-pink);
+  background: rgb(255 95 191 / 6%);
+  padding: 0.6em 1.1em;
+  color: var(--mk-color-muted);
+  font-style: normal;
+}
+
+/* Lists ────────────────────────────────────────────────────────────────────────
+ *
+ * Terminal readers use a literal glyph rather than a rendered bullet. `list-style:
+ * none` plus generated content is how to replace it — a `list-style-type` string
+ * isn't supported everywhere. */
+.mk-article ul {
+  list-style: none;
+  padding-left: 1.2em;
+}
+
+.mk-article ul>li::before {
+  content: "▸";
+  display: inline-block;
+  width: 1.2em;
+  margin-left: -1.2em;
+  color: var(--neon-cyan);
+}
+
+/* Nested levels step down in brightness, so depth is visible without indentation
+   alone carrying it. */
+.mk-article ul ul>li::before {
+  content: "▪";
+  color: var(--neon-pink);
+}
+
+.mk-article ul ul ul>li::before {
+  content: "·";
+  color: var(--mk-color-faint);
+}
+
+.mk-article ol {
+  padding-left: 1.6em;
+}
+
+.mk-article ol>li::marker {
+  color: var(--neon-yellow);
+}
+
+/* Tables ───────────────────────────────────────────────────────────────────────
+ *
+ * Boxed, the way a terminal draws one. */
+.mk-article table {
+  border: 1px solid var(--mk-color-border);
+}
+
+.mk-article th {
+  background: var(--mk-color-surface);
+  border-color: var(--mk-color-border);
+  color: var(--neon-cyan);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 0.85em;
+}
+
+.mk-article td {
+  border-color: var(--mk-color-border);
+}
+
+/* Rules ────────────────────────────────────────────────────────────────────────
+ *
+ * A dashed line rather than a solid one, and dimmer — a divider in a terminal is
+ * drawn with characters. */
+.mk-article hr {
+  height: 0;
+  background: none;
+  border-top: 1px dashed var(--mk-color-border);
+}
+
+/* Emphasis ─────────────────────────────────────────────────────────────────────
+ *
+ * With one face and one size, bold and italic are nearly the only typographic
+ * signals left, so both get colour as well. */
+.mk-article strong {
+  color: var(--neon-yellow);
+  font-weight: 700;
+}
+
+.mk-article em {
+  color: var(--neon-pink);
+  font-style: italic;
+}
+
+.mk-article del {
+  color: var(--mk-color-faint);
+}
+
+/* Images get a border, since a bare image on a dark page floats. */
+.mk-article img {
+  border: 1px solid var(--mk-color-border);
+}
+
+/* Respect a reduced-motion preference by dropping the glow, which is the only
+   effect here that could read as visual noise. */
+@media (prefers-reduced-motion: reduce) {
+
+  .mk-article h1,
+  .mk-article h1::before,
+  .mk-article h2::before {
+    text-shadow: none;
+  }
+}
+/* Inline HTML ──────────────────────────────────────────────────────────────────
+ *
+ * The base sheet styles these from tokens; these keep them in the terminal voice —
+ * every box gets a hairline and a glow rather than a fill. */
+
+/* A selected-region highlight, the way a terminal inverts text. */
+.mk-article mark {
+  background: rgb(255 95 191 / 22%);
+  color: var(--neon-pink);
+  box-shadow: inset 0 0 0 1px rgb(255 95 191 / 40%);
+}
+
+.mk-article kbd {
+  background: var(--mk-color-code-bg);
+  border-color: rgb(34 211 238 / 35%);
+  border-bottom-color: var(--neon-cyan);
+  color: var(--neon-cyan);
+}
+
+.mk-article details {
+  background: rgb(34 211 238 / 5%);
+  border: 1px solid var(--mk-color-border);
+  border-left: 2px solid var(--neon-yellow);
+  border-radius: 0;
+}
+
+.mk-article summary {
+  color: var(--neon-yellow);
+  letter-spacing: 0.04em;
+}
+
+.mk-article summary::marker {
+  color: var(--neon-yellow);
+}
+
+/* Task-list checkboxes: the accent, so they read as part of the palette rather than
+   as an OS control dropped onto the page. */
+.mk-article input[type="checkbox"] {
+  accent-color: var(--neon-cyan);
+}
+
+/* Superscripts and subscripts pick up palette colours, since with one face and size
+   they'd otherwise be indistinguishable from body text at a glance. */
+.mk-article sup {
+  color: var(--neon-yellow);
+}
+
+.mk-article sub {
+  color: var(--neon-pink);
+}

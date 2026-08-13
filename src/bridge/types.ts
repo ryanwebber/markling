@@ -84,6 +84,19 @@ export interface Settings {
   contentWidth: number | null;
 }
 
+/**
+ * Filename of the theme applied when the user hasn't chosen one.
+ *
+ * A real theme file in the themes folder, not a special case — so the look markling
+ * ships with is editable, copyable, and visible in the picker like any other. `theme:
+ * null` in settings resolves to this rather than meaning "no theme".
+ *
+ * If the file is missing (a user deleted it), the app falls back to `styles/tokens.css`,
+ * which defines a complete if plainer palette. Mirrored in `stylesheet.rs`, which
+ * guarantees the file exists by shipping it.
+ */
+export const DEFAULT_THEME = "default.css";
+
 export const DEFAULT_SETTINGS: Settings = {
   theme: null,
   editorCommand: null,

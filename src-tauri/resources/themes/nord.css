@@ -1,0 +1,22 @@
+/* markling theme — Nord
+ *
+ * A cool, low-contrast dark palette. Based on the Nord colour scheme.
+ */
+
+:root {
+  --mk-color-bg: #2e3440;
+  --mk-color-surface: #343c4a;
+  --mk-color-text: #e5e9f0;
+  --mk-color-muted: #a9b3c4;
+  --mk-color-faint: #7b8494;
+  --mk-color-border: #3d4757;
+  --mk-color-accent: #88c0d0;
+  --mk-color-selection: rgb(136 192 208 / 18%);
+  --mk-color-code-bg: #373f4d;
+  --mk-color-danger: #bf616a;
+
+  --mk-color-find: #5e5030;
+  --mk-color-find-text: #eceff4;
+  --mk-color-find-current: #ebcb8b;
+  --mk-color-find-current-text: #2e3440;
+}

@@ -1,0 +1,283 @@
+/* markling theme — Manuscript
+ *
+ * A printed book rather than a screen: serif face, generous leading, a drop cap on
+ * the opening paragraph, and *automatically numbered sections*.
+ *
+ * ── Techniques worth stealing ────────────────────────────────────────────────
+ *
+ *   - **CSS counters** number headings without touching the markdown. Write plain
+ *     `## Background` and read "1. Background", renumbering itself as you edit. This
+ *     is the trick most worth knowing here: no markdown reader does it, and it costs
+ *     four declarations.
+ *   - **`::first-letter`** sets a drop cap on the first paragraph only.
+ *   - `content` on `hr` replaces the rule with a printer's asterism.
+ *
+ * Restyles elements directly, so it will conflict with a custom.css that touches the
+ * same ones — yours wins, since custom.css is applied after any theme.
+ */
+
+:root {
+  --mk-color-bg: #faf8f3;
+  --mk-color-surface: #f1ede3;
+  --mk-color-text: #2a2622;
+  --mk-color-muted: #5f574c;
+  --mk-color-faint: #8f8676;
+  --mk-color-border: #e0d9c9;
+  --mk-color-accent: #7a4a2b;
+  --mk-color-selection: rgb(122 74 43 / 12%);
+  --mk-color-code-bg: #f1ede3;
+  --mk-color-danger: #963c2c;
+
+  --mk-color-find: #ecd9a0;
+  --mk-color-find-text: #2a2622;
+  --mk-color-find-current: #c89434;
+  --mk-color-find-current-text: #2a2622;
+
+  --mk-font-body: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --mk-content-width: 38rem;
+  --mk-line-height: 1.8;
+  --mk-content-padding: 4rem;
+}
+
+/* Section numbering ────────────────────────────────────────────────────────────
+ *
+ * Counters live on the article and increment per heading. `counter-reset` on the
+ * parent level is what makes 1.1, 1.2, then 2.1 — without it the sub-counter would
+ * run continuously across the whole document. */
+.mk-article {
+  counter-reset: section 0;
+}
+
+.mk-article h2 {
+  counter-increment: section;
+  counter-reset: subsection 0;
+}
+
+.mk-article h3 {
+  counter-increment: subsection;
+}
+
+.mk-article h2::before {
+  content: counter(section) ". ";
+  color: var(--mk-color-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.mk-article h3::before {
+  content: counter(section) "." counter(subsection) " ";
+  color: var(--mk-color-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Headings ─────────────────────────────────────────────────────────────────────
+ *
+ * A book's hierarchy is weight and spacing, not size — so the scale is compressed
+ * and the rules the app draws under h1/h2 are removed. All six levels are restated
+ * because the app sets each individually. */
+.mk-article h1 {
+  font-size: 2em;
+  font-weight: 400;
+  text-align: center;
+  letter-spacing: 0.01em;
+  border-bottom: 0;
+  padding-bottom: 0;
+  margin: 0 0 2.5em;
+}
+
+.mk-article h2 {
+  font-size: 1.3em;
+  font-weight: 600;
+  border-bottom: 0;
+  padding-bottom: 0;
+  margin-top: 2.5em;
+}
+
+.mk-article h3 {
+  font-size: 1.1em;
+  font-weight: 600;
+}
+
+.mk-article h4 {
+  font-size: 1em;
+  font-weight: 600;
+  font-style: italic;
+}
+
+.mk-article h5,
+.mk-article h6 {
+  font-size: 1em;
+  font-weight: 400;
+  font-style: italic;
+  color: var(--mk-color-muted);
+}
+
+/* A subtitle under the title, the way a title page sets one. */
+.mk-article h1 + p {
+  text-align: center;
+  color: var(--mk-color-muted);
+  font-style: italic;
+}
+
+/* Drop cap ─────────────────────────────────────────────────────────────────────
+ *
+ * `:first-of-type` restricts this to the document's opening paragraph — applied to
+ * every paragraph it would look like a ransom note. Floated so the following lines
+ * wrap around it, which is what makes it a drop cap rather than a big letter. */
+.mk-article > p:first-of-type::first-letter {
+  float: left;
+  margin: 0.08em 0.08em 0 0;
+  color: var(--mk-color-accent);
+  font-size: 3.4em;
+  line-height: 0.82;
+}
+
+/* An asterism instead of a rule — how a book marks a scene break. */
+.mk-article hr {
+  height: auto;
+  background: none;
+  border: 0;
+  margin: 2.5em 0;
+  color: var(--mk-color-faint);
+  text-align: center;
+  letter-spacing: 0.8em;
+}
+
+.mk-article hr::before {
+  content: "❦";
+  font-size: 1.1em;
+}
+
+/* Quotes get the classical treatment: indented and italic, no left bar. */
+.mk-article blockquote {
+  border-left: 0;
+  margin: 1.8em 2.5em;
+  padding: 0;
+  color: var(--mk-color-text);
+  font-style: italic;
+}
+
+/* Code stays monospace — a book would set it in a different face too. */
+.mk-article code,
+.mk-article pre {
+  font-family: var(--mk-font-mono);
+}
+
+.mk-article pre {
+  border: 1px solid var(--mk-color-border);
+  background: var(--mk-color-surface);
+}
+
+.mk-article a {
+  color: var(--mk-color-accent);
+  text-decoration: none;
+  border-bottom: 1px solid rgb(122 74 43 / 35%);
+}
+
+.mk-article table {
+  font-size: 0.9em;
+}
+
+.mk-article th {
+  border-left: 0;
+  border-right: 0;
+  border-top: 0;
+  background: none;
+  font-variant: small-caps;
+  letter-spacing: 0.04em;
+}
+
+.mk-article td {
+  border-left: 0;
+  border-right: 0;
+}
+
+/* Inline HTML ──────────────────────────────────────────────────────────────────
+ *
+ * The base sheet styles these from tokens; these adjustments keep them in the book's
+ * voice — where nothing is boxed and emphasis is typographic. */
+
+/* A marginal highlight rather than a boxed one: a pencil underline, as someone
+   reading with a pencil would leave. */
+.mk-article mark {
+  background: none;
+  box-shadow: inset 0 -0.4em 0 rgb(200 148 52 / 32%);
+  color: var(--mk-color-text);
+}
+
+/* Small caps for keys, since a book wouldn't draw a keycap. */
+.mk-article kbd {
+  border: 0;
+  border-bottom: 1px solid var(--mk-color-faint);
+  border-radius: 0;
+  background: none;
+  font-family: inherit;
+  font-variant: small-caps;
+  font-size: 0.9em;
+  letter-spacing: 0.03em;
+}
+
+/* Emphasis is italic, and strong is a heavier weight of the same face — no colour.
+   That's the whole typographic discipline of a printed page. */
+.mk-article strong {
+  font-weight: 700;
+}
+
+.mk-article em {
+  font-style: italic;
+}
+
+/* An aside set in from the measure, as a book sets a footnote block. */
+.mk-article details {
+  border: 0;
+  border-left: 2px solid var(--mk-color-border);
+  border-radius: 0;
+  background: none;
+  margin-left: 1.5em;
+  padding: 0.2em 0 0.2em 1.1em;
+}
+
+.mk-article summary {
+  font-weight: 600;
+  font-style: italic;
+}
+
+/* Lists get the classical marker rather than a filled disc. */
+.mk-article ul {
+  list-style: none;
+}
+
+.mk-article ul > li::before {
+  content: "•";
+  display: inline-block;
+  width: 1.2em;
+  margin-left: -1.2em;
+  color: var(--mk-color-faint);
+}
+
+.mk-article ol > li::marker {
+  color: var(--mk-color-faint);
+}
+
+.mk-article del {
+  color: var(--mk-color-faint);
+}
+
+.mk-article img {
+  border-radius: 0;
+  /* A hairline frame, the way a plate is set in a book. */
+  border: 1px solid var(--mk-color-border);
+}
+
+/* Superscripts as a book sets footnote markers: slightly raised, in the accent. */
+.mk-article sup {
+  color: var(--mk-color-accent);
+  font-weight: 600;
+}
+
+.mk-article sub {
+  color: var(--mk-color-muted);
+}
+
+.mk-article input[type="checkbox"] {
+  accent-color: var(--mk-color-accent);
+}

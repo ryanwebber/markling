@@ -194,6 +194,31 @@ mod tests {
     }
 
     #[test]
+    fn reads_an_editor_path_with_spaces() {
+        // The realistic case on macOS: a program inside an .app bundle. `editor.rs` splits
+        // on whitespace outside quotes, so an unquoted path with spaces would be read as a
+        // program plus stray arguments — the quotes have to survive the JSON round-trip.
+        let settings = parse(
+            r#"{"editorCommand": "\"/Applications/Sublime Text.app/Contents/SharedSupport/bin/subl\" -w"}"#,
+        );
+
+        assert_eq!(
+            settings.editor_command.as_deref(),
+            Some(r#""/Applications/Sublime Text.app/Contents/SharedSupport/bin/subl" -w"#)
+        );
+    }
+
+    #[test]
+    fn an_editor_command_defaults_to_none() {
+        // Null means "fall through to $EDITOR, then the OS" — see `editor.rs`. A default of
+        // `""` would be worse: an empty program name is a spawn failure rather than a
+        // fallthrough.
+        assert_eq!(Settings::default().editor_command, None);
+        assert_eq!(parse("{}").editor_command, None);
+        assert_eq!(parse(r#"{"editorCommand": null}"#).editor_command, None);
+    }
+
+    #[test]
     fn malformed_json_falls_back_to_defaults() {
         // A hand-edited file with a typo must not prevent the app from starting.
         assert_eq!(parse("{ not json"), Settings::default());

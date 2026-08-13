@@ -178,6 +178,21 @@ export function canGoForward(s: Session): boolean {
   return history.canGoForward(s.history);
 }
 
+/**
+ * Whether the edit affordance should be offered at all.
+ *
+ * Two independent conditions, both required: something to edit, and somewhere to
+ * edit it. The second is why this isn't just a null check — with no configured
+ * editor the action would hand the file to the OS default handler, which for
+ * markdown is often markling itself, so the button would appear to do nothing.
+ *
+ * One rule in one place, so the toolbar button and the `mod+e` binding can't
+ * disagree about when editing is possible.
+ */
+export function canEditActive(s: Session): boolean {
+  return s.activePath !== null && s.editorAvailable;
+}
+
 /** Every file path in every open root, in display order. Used by quick-open. */
 export const allFilePaths: (s: Session) => string[] = (s) =>
   pathsOfRows(navigableRows(s));
