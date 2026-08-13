@@ -191,7 +191,11 @@ fn dispatch(
 ///
 /// The window is taken from the invoking context rather than a parameter, so a
 /// window can't accidentally (or deliberately) clobber another's watches.
-#[tauri::command]
+///
+/// Off the main thread (`(async)`): registering a recursive watch walks the tree at
+/// the OS level, so this is proportional to folder size, not to the number of paths
+/// we hand it. It also runs after *every* mutation that changes `roots`.
+#[tauri::command(async)]
 pub fn watch(
     app: tauri::AppHandle,
     window: tauri::Window,

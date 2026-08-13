@@ -12,11 +12,12 @@
 
 import type { EventBridge } from "../bridge/events.ts";
 import type { Ipc } from "../bridge/ipc.ts";
-import type { WorkspaceProvider } from "../bridge/workspace.ts";
+import { SHALLOW_DEPTH, type WorkspaceProvider } from "../bridge/workspace.ts";
 import {
   asIpcError,
   clampContentWidth,
   DEFAULT_SETTINGS,
+  type FolderTree,
   type IpcError,
   type Settings,
   type Stylesheet,
@@ -469,6 +470,85 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
     }
   }
 
+  /**
+   * Insert or replace a folder root from a scan result.
+   *
+   * One place, because three callers need it now — the shallow pass, the deep pass,
+   * and `reloadFolder` — and expansion state must survive all three. A folder whose
+   * tree is replaced while the user has directories open must not collapse them.
+   */
+  function putFolderRoot(tree: FolderTree): void {
+    store.update((s) => {
+      const existing = s.roots.find((r) => r.path === tree.path);
+
+      // A folder root starts expanded — opening one you then have to click open is a
+      // pointless step. Its own path is in the set, so collapsing it uses the same
+      // mechanism as any other directory.
+      const expanded =
+        existing?.kind === "folder"
+          ? existing.expanded
+          : new Set<string>([tree.path]);
+
+      const root: Root = {
+        kind: "folder",
+        path: tree.path,
+        name: tree.name,
+        tree: tree.children,
+        expanded,
+        truncated: tree.truncated,
+      };
+
+      return {
+        ...s,
+        roots: existing ? replaceRoot(s.roots, tree.path, root) : [...s.roots, root],
+      };
+    });
+  }
+
+  /**
+   * In-flight deep scans, keyed by root path.
+   *
+   * Opening the same folder twice in quick succession — a drop landing on an already
+   * open root, say — would otherwise run two deep walks and let the slower one
+   * overwrite the newer result.
+   */
+  const deepScans = new Map<string, AbortController>();
+
+  /**
+   * Replace a shallow tree with a full one, in the background.
+   *
+   * Never rejects and never awaited by a caller: this runs after the UI is already
+   * usable, so a failure means "the tree stays shallow", not "the open failed". The
+   * shallow tree is a correct, if partial, view — every folder it shows is real and
+   * navigable.
+   */
+  async function deepenFolder(path: string): Promise<void> {
+    deepScans.get(path)?.abort();
+    const controller = new AbortController();
+    deepScans.set(path, controller);
+
+    try {
+      const full = await workspace.scan(path);
+
+      // Discarded if the root was closed or re-scanned while we walked. Checked after
+      // the await rather than before, since that's the window where it can change.
+      if (controller.signal.aborted) return;
+      if (!store.state.roots.some((r) => r.path === path)) return;
+
+      putFolderRoot(full);
+
+      // The watch set is derived from `roots`, and a deeper tree means more documents
+      // are reachable — so it has to be re-derived once the real tree lands.
+      await syncWatches();
+    } catch {
+      // Leave the shallow tree in place. Reporting this would be noise: the user has a
+      // working sidebar and the first pass already succeeded, so a notice would
+      // describe a failure they cannot act on and did not cause.
+    } finally {
+      if (deepScans.get(path) === controller) deepScans.delete(path);
+    }
+  }
+
   const actions: SessionActions = {
     async openPaths(paths) {
       if (paths.length === 0) return;
@@ -508,34 +588,24 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
 
         // Folder. Re-scanning an already-open folder is a refresh, not a
         // duplicate — so replace in place and keep its expansion state.
+        //
+        // Two passes, and this is the whole reason the app boots fast on a large
+        // folder. The first is depth-1: it resolves the root's own rows and the
+        // entry-point document in under a millisecond, so the sidebar and the
+        // document appear immediately. The deep scan then runs *without being
+        // awaited* and replaces the tree when it lands.
+        //
+        // Awaiting the deep scan here was the bug: nothing appeared — no root, no
+        // document, no sidebar — until the entire recursive walk finished. On a 24k-file
+        // tree that was 114ms of blank window, and no amount of scanner optimization
+        // fixes it, because the cost is the waiting rather than the work.
         try {
-          const tree = await workspace.scan(entry.path);
-          const existing = store.state.roots.find((r) => r.path === entry.path);
-          // A folder root starts expanded — opening one you then have to click
-          // open is a pointless step. Its own path is in the set, so collapsing
-          // it uses the same mechanism as any other directory.
-          const expanded =
-            existing?.kind === "folder"
-              ? existing.expanded
-              : new Set<string>([tree.path]);
+          const shallow = await workspace.scan(entry.path, { maxDepth: SHALLOW_DEPTH });
+          putFolderRoot(shallow);
+          firstDocument ??= defaultDocumentFor(shallow.children);
 
-          const root: Root = {
-            kind: "folder",
-            path: tree.path,
-            name: tree.name,
-            tree: tree.children,
-            expanded,
-            truncated: tree.truncated,
-          };
-
-          store.update((s) => ({
-            ...s,
-            roots: existing
-              ? replaceRoot(s.roots, entry.path, root)
-              : [...s.roots, root],
-          }));
-
-          firstDocument ??= defaultDocumentFor(tree.children);
+          // Deliberately not awaited. Failures are handled inside.
+          void deepenFolder(entry.path);
         } catch (err) {
           skipped.push(entry.path);
           const { message } = asIpcError(err);
@@ -842,18 +912,7 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
       if (!existing || existing.kind !== "folder") return;
 
       try {
-        const tree = await workspace.scan(path);
-        store.update((s) => ({
-          ...s,
-          roots: replaceRoot(s.roots, path, {
-            kind: "folder",
-            path: tree.path,
-            name: tree.name,
-            tree: tree.children,
-            expanded: existing.expanded,
-            truncated: tree.truncated,
-          }),
-        }));
+        putFolderRoot(await workspace.scan(path));
         await syncWatches();
       } catch {
         // The folder may have been deleted; leave the last good tree in place

@@ -86,6 +86,10 @@ pub struct OpenRequested {
 
 /// Called once during boot, after listeners are registered. Draining marks the
 /// frontend ready, so everything subsequent arrives as an event.
+///
+/// Deliberately **not** `(async)`, unlike the filesystem commands: this only takes a
+/// mutex and swaps a `Vec`. Spawning it onto the runtime would add scheduling latency
+/// to the one call that gates opening the user's file.
 #[tauri::command]
 pub fn take_launch_paths(queue: tauri::State<'_, LaunchQueue>) -> Result<Vec<String>> {
     queue.drain()
@@ -97,6 +101,10 @@ pub fn take_launch_paths(queue: tauri::State<'_, LaunchQueue>) -> Result<Vec<Str
 /// the new webview isn't listening yet — the same race `LaunchQueue` exists to
 /// solve for the main window. Reading it from the URL means the window can't miss
 /// it however slowly it boots.
+///
+/// Deliberately **not** `(async)`: building a webview must happen on the main thread.
+/// Adding the attribute here would move it onto the runtime and it would fail at
+/// runtime rather than at compile time, which is why this note exists.
 #[tauri::command]
 pub fn open_in_new_window(app: tauri::AppHandle, path: String) -> Result<()> {
     let target = paths::from_wire(&path);

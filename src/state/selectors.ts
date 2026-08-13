@@ -51,6 +51,18 @@ export function basename(path: string): string {
   return path.split("/").filter(Boolean).pop() ?? path;
 }
 
+/**
+ * Whether the active document is fully rendered.
+ *
+ * `loaded` alone isn't enough: progressive rendering commits `loaded` on the first
+ * chunk, so consumers that need the *whole* document — find, the outline — must wait
+ * for `complete` too.
+ */
+export function activeDocumentComplete(s: Session): boolean {
+  const doc = activeDocument(s);
+  return doc?.status === "loaded" && doc.complete;
+}
+
 export function isEmpty(s: Session): boolean {
   return s.roots.length === 0;
 }

@@ -1,10 +1,21 @@
 /**
  * The last-modified timestamp.
  *
- * Sits in the bottom-right corner, muted and small — metadata about the document
- * rather than part of it. Deliberately *not* in the titlebar: the titlebar names
- * what you're reading, and a date competing with the filename there would make the
- * most useful label harder to find.
+ * A muted continuation of the titlebar's document name — `Foo.md · Modified 1 hour
+ * ago` — rather than chrome of its own. It reads as a subtitle to the filename,
+ * which is what it is: both answer "what am I looking at".
+ *
+ * It used to be a fixed overlay in the bottom-right corner, which sat on top of the
+ * article's bottom padding and collided with the last line of a full-height
+ * document. A footer row fixed the overlap but bought it with a solid band of chrome
+ * across the window for a single short date. Next to the name it costs no layout at
+ * all, and there is nothing underneath it to overlap.
+ *
+ * Owns the separator that joins it to the name. That looks like the titlebar's job,
+ * but the separator has to disappear on exactly the same condition as the date, and
+ * only this component knows that condition — a `·` trailing the filename with
+ * nothing after it would read as a truncated title. Since it lives in `.stamp`,
+ * which isn't rendered without a usable mtime, the two can't come apart.
  *
  * Renders nothing at all when there's no timestamp. A filesystem that doesn't report
  * mtime is a real case, and "Modified: unknown" is worse than silence.
@@ -21,26 +32,47 @@ export class MkTimestamp extends LitElement {
     chromeBase,
     css`
       :host {
-        /* Fixed, for the same reason as the back-to-top button: the .main element
-           is the scroll container, so an absolute child would anchor to the
-           scrolling content and end up below the fold. */
-        position: fixed;
-        right: 1.25rem;
-        bottom: 0.6rem;
-        z-index: 5;
+        /* A flex item in the titlebar's label row, and never the one that gives up
+           space: the filename truncates before the date does, since an ellipsis mid
+           title is readable and a half-eaten "Modified 1 hou" is not. Aligned on the
+           name's baseline by the row, not by this element.
+
+           No position and no background, deliberately. As a fixed overlay this
+           covered the document; as a block row it cost a band of chrome. */
+        flex: none;
+        /* Explicit, per the convention in reset.css: every component owns its own
+           display here, and a custom element defaults to inline otherwise. */
+        display: block;
         color: var(--mk-color-faint);
-        font-size: 0.6875rem;
+        /* Smaller than the name it follows — the filename is the label, this is a
+           footnote to it. */
+        font-size: 0.75rem;
         font-variant-numeric: tabular-nums;
-        /* Must not block clicks on the document underneath — it overlaps the
-           article's bottom padding. */
+        /* The titlebar behind this is the window drag region, and a date is not
+           text anyone wants to select. Letting pointer events through keeps the
+           whole strip draggable. */
         pointer-events: none;
         user-select: none;
       }
 
-      /* Out of the way, and further out of the way once it's been read. The
-         relative time is the useful part; the exact date is available on hover. */
+      /* Out of the way, and further out of the way once it's been read — the
+         relative time is the useful part.
+
+         The title attribute carries the exact date but does NOT surface as a
+         tooltip: the host sets pointer-events: none, so there's no hover to
+         trigger it. That's deliberate, and the same trade the titlebar makes for the
+         filename — the strip is the window drag region, and losing the drag over a
+         patch of text is worse than losing a tooltip. The attribute stays because it
+         is what carries the precise value to assistive tech. */
       .stamp {
         opacity: 0.75;
+      }
+
+      /* Owned here rather than by the titlebar so it can't outlive the date it
+         joins — see the note at the top of this file. Hidden from assistive tech,
+         because a screen reader announcing "middle dot" adds nothing. */
+      .separator {
+        margin: 0 0.4rem;
       }
     `,
   ];
@@ -65,11 +97,12 @@ export class MkTimestamp extends LitElement {
     const relative = formatRelative(this.modified, this.now());
 
     return html`
-      <!-- The exact date is the title, so the muted relative form can stay short
-           without losing the precise value. -->
-      <span class="stamp" title=${formatAbsolute(this.modified)}>
-        Modified ${relative}
-      </span>
+      <!-- The exact date rides along as the accessible name of the relative form, so
+           the short muted text doesn't lose the precise value. Not a hover tooltip —
+           see the .stamp rule above. -->
+      <span class="stamp" title=${formatAbsolute(this.modified)}
+        ><span class="separator" aria-hidden="true">·</span>Modified ${relative}</span
+      >
     `;
   }
 }

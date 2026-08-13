@@ -18,6 +18,7 @@ import {
   type PathKind,
   type PluginInfo,
   type Resolved,
+  type ScanOptions,
   type Settings,
   type Stylesheet,
   type ThemeInfo,
@@ -28,7 +29,7 @@ export interface Ipc {
   readDocument(path: string): Promise<Document>;
   /** First `maxBytes` of a document, for hover previews. */
   readHead(path: string, maxBytes: number): Promise<Document>;
-  readFolder(path: string): Promise<FolderTree>;
+  readFolder(path: string, opts?: ScanOptions): Promise<FolderTree>;
   classifyPaths(paths: string[]): Promise<PathKind[]>;
   /** Resolve a markdown link target against the open roots. */
   resolveRelative(from: string, href: string, roots: string[]): Promise<Resolved>;
@@ -78,7 +79,8 @@ export function createTauriIpc(): Ipc {
     readHead: (path, maxBytes) =>
       call(() => invoke<Document>("read_head", { path, maxBytes })),
 
-    readFolder: (path) => call(() => invoke<FolderTree>("read_folder", { path })),
+    readFolder: (path, opts) =>
+      call(() => invoke<FolderTree>("read_folder", { path, opts })),
 
     classifyPaths: (paths) =>
       call(() => invoke<PathKind[]>("classify_paths", { pathsIn: paths })),

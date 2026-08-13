@@ -80,7 +80,7 @@ pub fn plugins_dir(app: &tauri::AppHandle) -> Result<PathBuf> {
 /// explicitly *ours*: the header tells the user to copy it rather than edit it, and any other
 /// filename is never touched. Users who did edit it in place lose those edits, which is why
 /// the file says so at the top.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_plugins(app: tauri::AppHandle) -> Result<Vec<PluginInfo>> {
     let dir = plugins_dir(&app)?;
 
@@ -123,7 +123,7 @@ pub fn list_plugins(app: tauri::AppHandle) -> Result<Vec<PluginInfo>> {
 /// Takes a name rather than a path, so this can't be used as a general file-read command —
 /// the name is joined onto the plugins dir and the result checked for escape. Same reasoning
 /// as `read_theme`.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_plugin(app: tauri::AppHandle, name: String) -> Result<String> {
     let dir = plugins_dir(&app)?;
     let file = dir.join(&name);
@@ -148,7 +148,7 @@ pub fn read_plugin(app: tauri::AppHandle, name: String) -> Result<String> {
 ///
 /// The feature is undiscoverable otherwise: a user told "put a .js file in your config dir"
 /// still has to find it. Seeds first, so the folder always exists and contains the example.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reveal_plugins_dir(app: tauri::AppHandle) -> Result<String> {
     // Reuses the seeding path rather than duplicating it.
     list_plugins(app.clone())?;

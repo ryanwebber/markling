@@ -92,6 +92,21 @@
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.01em;
+
+  /* Breathing room when jumped to.
+   *
+   * `scrollIntoView` aligns the element's box flush with the top of the scroll port,
+   * which puts the heading text against the very first visible pixel — legible, but it
+   * reads as though the document has been cut off above.
+   *
+   * `scroll-margin-top` is honoured by the browser's own scrolling, so this covers the
+   * outline's jump list, in-document anchor links, and anything else that scrolls a
+   * heading into view — without any of them doing arithmetic. Handling it in JS instead
+   * would mean every caller computing an offset, and getting a different answer.
+   *
+   * Sized against the heading's own type scale, so a jumped-to `h1` and `h3` are given
+   * proportionate space rather than one looking cramped. */
+  scroll-margin-top: 1.5em;
 }
 
 .mk-article > :first-child {

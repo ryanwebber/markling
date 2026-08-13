@@ -61,7 +61,7 @@ pub fn path(app: &tauri::AppHandle) -> Result<PathBuf> {
 /// `serde(default)` on the struct means missing fields are filled in, so a file
 /// written by an older version still loads. Values are clamped on the way out, so
 /// no consumer has to trust the file.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_settings(app: tauri::AppHandle) -> Result<Settings> {
     let file = path(&app)?;
 
@@ -83,7 +83,7 @@ pub fn read_settings(app: tauri::AppHandle) -> Result<Settings> {
 /// Clamped before writing as well as after reading. Writing what we were handed and
 /// only fixing it on the way back would persist an out-of-range value that the UI
 /// then appears to ignore.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn write_settings(app: tauri::AppHandle, settings: Settings) -> Result<()> {
     let file = path(&app)?;
     let settings = settings.sanitize();

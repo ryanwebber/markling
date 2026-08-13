@@ -46,7 +46,17 @@ fn modified_millis(meta: &std::fs::Metadata) -> Option<i64> {
 /// blob. Generous enough that no real document trips it.
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
-#[tauri::command]
+/// Read a document off the main thread.
+///
+/// **The `(async)` is load-bearing, and its absence is invisible at the call site.**
+/// A plain `#[tauri::command]` on a sync function expands to a *blocking* call in the
+/// IPC handler, so this read would run on Tauri's main thread — and a 32MB file on a
+/// slow network volume would freeze the window, including its titlebar and traffic
+/// lights. With `(async)` the macro spawns it on the Tokio runtime instead. The
+/// function body doesn't change and needn't be async itself.
+///
+/// See `working/traversal-plan.md` for the macro expansion this relies on.
+#[tauri::command(async)]
 pub fn read_document(path: String) -> Result<Document> {
     read(&paths::from_wire(&path))
 }
@@ -88,7 +98,10 @@ pub fn read(path: &Path) -> Result<Document> {
 ///
 /// Truncates on a character boundary — slicing raw bytes mid-sequence would
 /// produce invalid UTF-8 and fail the read for any document containing non-ASCII.
-#[tauri::command]
+///
+/// Off the main thread (see `read_document`): previews fire on pointer movement, so
+/// this is the most frequently invoked read in the app.
+#[tauri::command(async)]
 pub fn read_head(path: String, max_bytes: usize) -> Result<Document> {
     let path = paths::from_wire(&path);
     let meta = std::fs::metadata(&path).map_err(|e| Error::from_io(e, &path))?;

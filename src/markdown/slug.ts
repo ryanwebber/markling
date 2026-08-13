@@ -108,3 +108,21 @@ function safeDecode(value: string): string {
     return value;
   }
 }
+
+/**
+ * Scroll a heading into view by its element id.
+ *
+ * Takes an id rather than an href fragment, because its two callers have ids: link
+ * clicks resolve theirs through `elementIdForFragment`, and the outline reads them
+ * straight off the DOM. Shared so "how a jump behaves" is defined once — otherwise
+ * clicking a heading in the jump list and clicking a link to it would animate
+ * differently.
+ */
+export function scrollToElementId(id: string): void {
+  if (id === "") return;
+
+  const target = document.getElementById(id);
+  if (!target) return;
+
+  target.scrollIntoView({ behavior: "smooth", block: "start" });
+}

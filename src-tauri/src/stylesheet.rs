@@ -95,7 +95,7 @@ pub fn themes_dir(app: &tauri::AppHandle) -> Result<PathBuf> {
 }
 
 /// Read the user stylesheet, creating it from the template if absent.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn user_stylesheet(app: tauri::AppHandle) -> Result<Stylesheet> {
     let file = path(&app)?;
 
@@ -118,7 +118,7 @@ pub fn user_stylesheet(app: tauri::AppHandle) -> Result<Stylesheet> {
 ///
 /// Seeding matters: an empty theme picker looks broken, and an example is also
 /// the documentation for how to write one.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_themes(app: tauri::AppHandle) -> Result<Vec<ThemeInfo>> {
     let dir = themes_dir(&app)?;
 
@@ -175,7 +175,7 @@ fn read_preview(path: &std::path::Path) -> String {
 ///
 /// Takes a name rather than a path so a caller can't read arbitrary files through
 /// this command — the name is joined onto the themes dir and validated.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_theme(app: tauri::AppHandle, name: String) -> Result<Stylesheet> {
     let dir = themes_dir(&app)?;
     let file = dir.join(&name);
@@ -212,7 +212,7 @@ fn theme_label(path: &std::path::Path) -> String {
 
 /// Hand the stylesheet to the OS default editor. Ensures it exists first, since
 /// opening a nonexistent path fails on every platform.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn edit_user_stylesheet(app: tauri::AppHandle) -> Result<()> {
     let sheet = user_stylesheet(app.clone())?;
     tauri_plugin_opener::open_path(sheet.path, None::<&str>)

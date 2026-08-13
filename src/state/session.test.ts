@@ -1563,3 +1563,195 @@ describe("openViaDialog", () => {
     expect(h.state().roots).toHaveLength(0);
   });
 });
+
+describe("progressive folder open", () => {
+  /** Directory names at the top level of a root's tree. */
+  function dirsOf(h: Harness, rootPath: string): string[] {
+    const root = h.state().roots.find((r) => r.path === rootPath);
+    if (root?.kind !== "folder") throw new Error("not a folder root");
+    return root.tree.filter((n) => n.kind === "dir").map((n) => n.name);
+  }
+
+  function childrenOf(h: Harness, rootPath: string, dirName: string) {
+    const root = h.state().roots.find((r) => r.path === rootPath);
+    if (root?.kind !== "folder") throw new Error("not a folder root");
+    const dir = root.tree.find((n) => n.kind === "dir" && n.name === dirName);
+    if (dir?.kind !== "dir") throw new Error(`no dir ${dirName}`);
+    return dir.children;
+  }
+
+  test("scans shallow first, then deep", async () => {
+    // The two-pass open. Both hit the same path, so the requested depth is the only
+    // thing that distinguishes them.
+    const h = createHarness({ files: SAMPLE_FILES });
+
+    await h.actions.openPaths(["/w"]);
+    await h.flush();
+
+    const scans = h.ipc.calls.folderScans.filter((s) => s.path === "/w");
+    expect(scans[0].maxDepth).toBe(1);
+    expect(scans[1].maxDepth).toBeUndefined();
+  });
+
+  test("the root is in the store before the deep scan resolves", async () => {
+    // The requirement, stated as a test: the sidebar is populated without waiting for
+    // the full walk.
+    //
+    // A slow deep scan is what makes this discriminating. Asserting after `openPaths`
+    // resolves proves nothing — a single awaited deep scan satisfies that too. So the
+    // deep pass is held open, and the assertion runs while it is still in flight.
+    let releaseDeep = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      releaseDeep = resolve;
+    });
+
+    const h = createHarness({
+      files: SAMPLE_FILES,
+      workspace: (ipc) => ({
+        capabilities: { lazy: false, streaming: false },
+        scan: async (path, opts) => {
+          // Only the deep pass blocks; the shallow one resolves normally.
+          if (opts?.maxDepth === undefined) await held;
+          return ipc.readFolder(path, opts);
+        },
+      }),
+    });
+
+    await h.actions.openPaths(["/w"]);
+
+    // The deep scan has not resolved and cannot until we release it.
+    expect(h.state().roots.map((r) => r.path)).toEqual(["/w"]);
+    expect(h.state().activePath).toBe("/w/index.md");
+
+    releaseDeep();
+    await h.flush();
+  });
+
+  test("opens the entry-point document from the shallow scan", async () => {
+    // `index.md` is at the top level by definition, so a depth-1 scan is enough to
+    // find it — which is what lets the document start loading immediately.
+    const h = createHarness({ files: SAMPLE_FILES });
+
+    await h.actions.openPaths(["/w"]);
+
+    expect(h.state().activePath).toBe("/w/index.md");
+  });
+
+  test("the shallow tree already shows nested directories", async () => {
+    // A depth-1 scan still reports `guide` as a directory, so the tree looks complete
+    // at the level the user can see. Its children arrive later, behind a collapsed row.
+    const h = createHarness({ files: SAMPLE_FILES });
+
+    await h.actions.openPaths(["/w"]);
+
+    expect(dirsOf(h, "/w")).toContain("guide");
+  });
+
+  test("the deep scan fills in nested children", async () => {
+    const h = createHarness({ files: SAMPLE_FILES });
+
+    await h.actions.openPaths(["/w"]);
+    await h.flush();
+    await h.flush();
+
+    const guide = childrenOf(h, "/w", "guide");
+    expect(guide.map((n) => n.name).sort()).toEqual(["advanced", "getting-started.md"]);
+  });
+
+  test("expansion state survives the deep scan replacing the tree", async () => {
+    // The tree object is swapped wholesale when the deep scan lands. A user who
+    // expanded a folder in the meantime must not see it collapse under them.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    h.actions.toggleExpanded("/w", "/w/guide");
+    await h.flush();
+    await h.flush();
+
+    const root = h.state().roots[0];
+    if (root.kind !== "folder") throw new Error("not a folder");
+    expect([...root.expanded]).toContain("/w/guide");
+  });
+
+  test("re-derives the watch set once the deep tree lands", async () => {
+    // The watch set is derived from `roots`, and a deeper tree makes more documents
+    // reachable — so a set derived only from the shallow tree would be incomplete.
+    const h = createHarness({ files: SAMPLE_FILES });
+
+    await h.actions.openPaths(["/w"]);
+    await h.flush();
+    await h.flush();
+
+    expect(h.ipc.calls.watches.length).toBeGreaterThan(1);
+    expect(h.ipc.lastWatch()?.folders).toContain("/w");
+  });
+
+  test("a failed shallow scan reports the folder as skipped", async () => {
+    // The first pass failing means the open genuinely didn't happen, so it must be
+    // reported — unlike a deep-scan failure, which is recoverable and silent.
+    const h = createHarness({ files: SAMPLE_FILES });
+    h.ipc.failNext("readFolder", { kind: "io", message: "volume vanished" });
+
+    await h.actions.openPaths(["/w"]);
+    await h.flush();
+
+    expect(h.state().roots).toHaveLength(0);
+    expect(h.state().notice).toContain("volume vanished");
+  });
+
+  test("a deep-scan failure after a successful shallow scan is silent", async () => {
+    // The shallow tree is a correct, if partial, view — every folder it shows is real
+    // and navigable. Discarding it, or nagging about it, would turn a degraded state
+    // into a broken one: the user has a working sidebar and caused nothing.
+    //
+    // The failure is queued *after* the shallow scan resolves, since `failNext` is
+    // consumed by whichever call comes next.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    const noticeBefore = h.state().notice;
+
+    h.ipc.failNext("readFolder", { kind: "io", message: "deep failed" });
+    await h.actions.reloadFolder("/w");
+    await h.flush();
+
+    expect(h.state().roots).toHaveLength(1);
+    expect(h.state().notice).toBe(noticeBefore);
+  });
+
+  test("a folder closed mid-scan does not come back", async () => {
+    // The deep scan resolves after the root is gone. Writing it back would resurrect
+    // a folder the user explicitly closed.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+
+    await h.actions.closeRoot("/w");
+    await h.flush();
+    await h.flush();
+
+    expect(h.state().roots).toHaveLength(0);
+  });
+
+  test("a single-file open still opens immediately", async () => {
+    // No scan involved; this is here to pin that the two-pass path didn't leak into
+    // the file case.
+    const h = createHarness({ files: SAMPLE_FILES });
+
+    await h.actions.openPaths(["/w/notes.md"]);
+
+    expect(h.state().activePath).toBe("/w/notes.md");
+    expect(h.ipc.calls.folderScans).toHaveLength(0);
+  });
+
+  test("reloadFolder does a full scan, not a shallow one", async () => {
+    // A watcher-driven refresh must not shrink the tree back to depth 1.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w"]);
+    await h.flush();
+    await h.flush();
+
+    await h.actions.reloadFolder("/w");
+
+    expect(h.ipc.calls.folderScans.at(-1)?.maxDepth).toBeUndefined();
+    expect(childrenOf(h, "/w", "guide")).toHaveLength(2);
+  });
+});

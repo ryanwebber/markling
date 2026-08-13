@@ -13,6 +13,11 @@
  *  2. This element must not live inside the scroll container. Being
  *     `position: absolute` inside a scroller anchors it to scrolling content, so
  *     it slides away. `mk-app` now renders it as a sibling of `.main`.
+ *
+ * The centre is a *label row*, not just a name: an `annotation` slot follows the
+ * filename for the modified date. Slotted rather than a property because this
+ * component stays a pure function of its properties and takes no store — the shell
+ * owns what annotates the title, and this owns where it goes.
  */
 
 import { LitElement, css, html, nothing, type TemplateResult } from "lit";
@@ -63,6 +68,18 @@ export class MkTitlebar extends LitElement {
         justify-content: center;
       }
 
+      /* The name and whatever annotates it (the modified date), as one centred
+         group. A row rather than the name alone so the annotation shares the
+         centring — appended to .title it would push the filename off centre by
+         its own width. Baseline alignment so the smaller date sits on the name's
+         baseline instead of floating at its optical middle. */
+      .label {
+        display: flex;
+        align-items: baseline;
+        min-width: 0;
+        max-width: 100%;
+      }
+
       .title {
         max-width: 100%;
         font-size: 0.8125rem;
@@ -75,6 +92,13 @@ export class MkTitlebar extends LitElement {
         display: flex;
         flex: none;
         gap: 0.125rem;
+      }
+
+      /* The outline button is a different *kind* of action from back/forward — it
+         opens a menu rather than moving through history — so it sits apart rather
+         than reading as a third navigation arrow. */
+      .outline {
+        margin-left: 0.375rem;
       }
 
       button {
@@ -136,6 +160,16 @@ export class MkTitlebar extends LitElement {
   @property({ type: Boolean })
   accessor canGoForward = false;
 
+  /**
+   * False when there's nothing to jump to, which disables the outline button.
+   *
+   * The shell also gates this on the document being *completely* rendered: under
+   * progressive rendering an outline built from partial content would be missing its
+   * later headings, and a jump list that silently grows is worse than one that waits.
+   */
+  @property({ type: Boolean })
+  accessor canShowOutline = false;
+
   /** False with no document showing, which disables the edit button. */
   @property({ type: Boolean })
   accessor canEdit = false;
@@ -186,12 +220,39 @@ export class MkTitlebar extends LitElement {
             <path d="M6 3.5L10.5 8 6 12.5" />
           </svg>
         </button>
+
+        <!-- Jump to a section. Disabled until the whole document is rendered, since a
+             partial outline would silently grow as later chunks arrive. -->
+        <button
+          class="outline"
+          title="Jump to section"
+          aria-label="Jump to section"
+          aria-haspopup="menu"
+          ?disabled=${!this.canShowOutline}
+          @click=${this.#onOutlineClick}
+        >
+          <!-- Stacked lines of decreasing width: a document outline. Distinct at 15px
+               from the sidebar's rectangle and the theme's circle, which is the whole
+               requirement for an icon in a four-button row. -->
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2.5 4h11" />
+            <path d="M4.5 8h7.5" />
+            <path d="M6.5 12h4" />
+          </svg>
+        </button>
       </div>
 
       <!-- Tauri interprets this attribute; dragging here moves the window. It
            fills the gap between button groups rather than covering them. -->
       <div class="drag" data-tauri-drag-region>
-        <span class="title truncate">${this.label}</span>
+        <span class="label">
+          <span class="title truncate">${this.label}</span>
+          <!-- The modified date, passed in by the shell rather than rendered here:
+               this component takes no store, and a date is not a title. The slot is
+               empty whenever there's nothing to say, and the label row is flex, so
+               an empty slot occupies no width and leaves the name centred. -->
+          <slot name="annotation"></slot>
+        </span>
       </div>
 
       <div class="group">
@@ -237,10 +298,19 @@ export class MkTitlebar extends LitElement {
    * sidebar context menu.
    */
   #onThemeClick(event: MouseEvent): void {
+    this.#emitMenu("mk-theme-menu", event);
+  }
+
+  #onOutlineClick(event: MouseEvent): void {
+    this.#emitMenu("mk-outline-menu", event);
+  }
+
+  /** Anchor coordinates for a dropdown, taken from the button that opened it. */
+  #emitMenu(type: string, event: MouseEvent): void {
     const button = event.currentTarget as HTMLElement;
     const rect = button.getBoundingClientRect();
     this.dispatchEvent(
-      new CustomEvent("mk-theme-menu", {
+      new CustomEvent(type, {
         detail: { x: rect.left, y: rect.bottom + 4 },
         bubbles: true,
         composed: true,

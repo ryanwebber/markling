@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import type { TreeNode } from "../bridge/types.ts";
 import {
+  activeDocumentComplete,
   activeModified,
   activeName,
   fileCandidates,
@@ -365,6 +366,63 @@ describe("fileCandidates", () => {
     });
 
     expect(fileCandidates(state)[0].detail).toBe("guide");
+  });
+});
+
+describe("activeDocumentComplete", () => {
+  function doc(overrides: Record<string, unknown>): Session {
+    return session({
+      activePath: "/w/a.md",
+      documents: new Map([
+        [
+          "/w/a.md",
+          {
+            status: "loaded",
+            text: "",
+            html: "",
+            revision: 0,
+            modified: null,
+            complete: true,
+            ...overrides,
+          } as never,
+        ],
+      ]),
+    });
+  }
+
+  test("is true for a fully rendered document", () => {
+    expect(activeDocumentComplete(doc({}))).toBe(true);
+  });
+
+  test("is false while later chunks are still arriving", () => {
+    // The distinction that matters: progressive rendering commits `loaded` on the first
+    // chunk, so anything needing the whole document — find, the outline — must wait for
+    // `complete` as well.
+    expect(activeDocumentComplete(doc({ complete: false }))).toBe(false);
+  });
+
+  test("is false while loading", () => {
+    const state = session({
+      activePath: "/w/a.md",
+      documents: new Map([["/w/a.md", { status: "loading" }]]),
+    });
+
+    expect(activeDocumentComplete(state)).toBe(false);
+  });
+
+  test("is false for a failed document", () => {
+    const state = session({
+      activePath: "/w/a.md",
+      documents: new Map([
+        ["/w/a.md", { status: "error", error: { kind: "notFound", message: "gone" } }],
+      ]),
+    });
+
+    expect(activeDocumentComplete(state)).toBe(false);
+  });
+
+  test("is false with nothing open", () => {
+    expect(activeDocumentComplete(session())).toBe(false);
   });
 });
 

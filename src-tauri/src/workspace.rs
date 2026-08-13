@@ -92,6 +92,32 @@ pub trait FolderScanner: Send + Sync {
     fn scan(&self, root: &Path, opts: &ScanOptions) -> Result<FolderTree>;
 }
 
+/// Scan options as they arrive over IPC.
+///
+/// Separate from `ScanOptions` because every field is optional on the wire: a caller
+/// asking only for `maxDepth: 1` (the boot-time entry-point probe) shouldn't have to
+/// restate the caps it doesn't care about. Absent fields fall back to the defaults.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanRequest {
+    pub max_depth: Option<usize>,
+    pub max_entries: Option<usize>,
+    pub follow_symlinks: Option<bool>,
+    pub ignore_hidden: Option<bool>,
+}
+
+impl From<ScanRequest> for ScanOptions {
+    fn from(req: ScanRequest) -> Self {
+        let defaults = ScanOptions::default();
+        Self {
+            max_depth: req.max_depth.unwrap_or(defaults.max_depth),
+            max_entries: req.max_entries.unwrap_or(defaults.max_entries),
+            follow_symlinks: req.follow_symlinks.unwrap_or(defaults.follow_symlinks),
+            ignore_hidden: req.ignore_hidden.unwrap_or(defaults.ignore_hidden),
+        }
+    }
+}
+
 /// v1: synchronous `walkdir`, pruning as it unwinds.
 pub struct WalkdirScanner;
 
@@ -101,6 +127,15 @@ impl FolderScanner for WalkdirScanner {
         if !meta.is_dir() {
             return Err(Error::NotADirectory(root.display().to_string()));
         }
+
+        // Canonicalized **once**, here, and walked from — so every entry path below is
+        // already canonical and needs no syscall of its own.
+        //
+        // This is the whole reason `wire_lexical` exists. `wire()` canonicalizes, and
+        // calling it per node cost 336ms of a 442ms scan across 26k nodes; the root is
+        // the only path that can't be derived.
+        let root = paths::canonical(root);
+        let root = root.as_path();
 
         // Collect first, build second.
         //
@@ -117,7 +152,7 @@ impl FolderScanner for WalkdirScanner {
         // Directory path -> its surviving children, filled in as we unwind.
         let mut pending: std::collections::HashMap<std::path::PathBuf, Vec<TreeNode>> =
             std::collections::HashMap::new();
-        let mut entries_seen = 0usize;
+        let mut nodes_kept = 0usize;
         let mut truncated = false;
 
         loop {
@@ -145,12 +180,6 @@ impl FolderScanner for WalkdirScanner {
                 continue;
             }
 
-            entries_seen += 1;
-            if entries_seen > opts.max_entries {
-                truncated = true;
-                break;
-            }
-
             let parent = match path.parent() {
                 Some(p) => p.to_path_buf(),
                 None => continue,
@@ -164,18 +193,32 @@ impl FolderScanner for WalkdirScanner {
                 if let Some(children) = pending.remove(path) {
                     if !children.is_empty() {
                         pending.entry(parent).or_default().push(TreeNode::Dir {
-                            path: paths::wire(path),
+                            path: paths::wire_lexical(path),
                             name: paths::display_name(path),
                             children,
                             loaded: true,
                         });
+                        nodes_kept += 1;
                     }
                 }
             } else if entry.file_type().is_file() && paths::is_markdown(path) {
                 pending.entry(parent).or_default().push(TreeNode::File {
-                    path: paths::wire(path),
+                    path: paths::wire_lexical(path),
                     name: paths::display_name(path),
                 });
+                nodes_kept += 1;
+            }
+
+            // Counts nodes we **kept**, not entries we looked at.
+            //
+            // Counting entries spent the budget on paths that get thrown away: a
+            // `node_modules` with 20k non-markdown files could truncate a tree that
+            // yielded almost no nodes, and the UI would report a folder as incomplete
+            // when it had in fact been scanned exhaustively. The cap now means what
+            // `truncated` claims — "there is more markdown than we will show you".
+            if nodes_kept >= opts.max_entries {
+                truncated = true;
+                break;
             }
         }
 
@@ -183,7 +226,7 @@ impl FolderScanner for WalkdirScanner {
         TreeNode::sort_recursive(&mut children);
 
         Ok(FolderTree {
-            path: paths::wire(root),
+            path: paths::wire_lexical(root),
             name: paths::display_name(root),
             children,
             truncated,
@@ -191,12 +234,24 @@ impl FolderScanner for WalkdirScanner {
     }
 }
 
-#[tauri::command]
+/// Scan a folder off the main thread.
+///
+/// **The `(async)` is the whole reason a large tree doesn't freeze the window.** A
+/// plain `#[tauri::command]` on a sync function expands to a blocking call inside the
+/// IPC handler, so a deep scan would run on Tauri's main thread; `(async)` makes the
+/// macro spawn it on the Tokio runtime. The body is unchanged and needn't be async.
+///
+/// This is what lets the scan take as long as it takes: nothing the user can see is
+/// waiting on it. Removing the attribute is a silent, invisible regression — there is
+/// no test that can catch it, because threading isn't observable from a unit test.
+#[tauri::command(async)]
 pub fn read_folder(
     scanner: tauri::State<'_, Box<dyn FolderScanner>>,
     path: String,
+    opts: Option<ScanRequest>,
 ) -> Result<FolderTree> {
-    scanner.scan(&paths::from_wire(&path), &ScanOptions::default())
+    let options = opts.map(Into::into).unwrap_or_default();
+    scanner.scan(&paths::from_wire(&path), &options)
 }
 
 /// Classify a dropped or CLI-supplied path so JS knows whether to open a
@@ -213,7 +268,8 @@ pub enum PathKind {
     Missing { path: String },
 }
 
-#[tauri::command]
+/// Off the main thread: one `stat` per path, and a drop can carry hundreds.
+#[tauri::command(async)]
 pub fn classify_paths(paths_in: Vec<String>) -> Vec<PathKind> {
     paths_in
         .iter()
@@ -407,6 +463,52 @@ mod tests {
     }
 
     #[test]
+    fn the_cap_counts_kept_nodes_not_entries_walked() {
+        // The bug this replaces: the cap was spent on entries that pruning then threw
+        // away, so a folder full of non-markdown files could report `truncated` after
+        // having been scanned exhaustively — the UI would claim a complete tree was
+        // incomplete.
+        //
+        // 40 non-markdown files against a cap of 5, with only two markdown files to
+        // keep. Counting entries trips the cap; counting kept nodes does not.
+        let dir = TempDir::new("cap-kept");
+        for i in 0..40 {
+            dir.write(&format!("noise{i}.txt"), "");
+        }
+        dir.write("a.md", "");
+        dir.write("b.md", "");
+
+        let opts = ScanOptions {
+            max_entries: 5,
+            ..ScanOptions::default()
+        };
+        let tree = WalkdirScanner.scan(dir.path(), &opts).expect("scan failed");
+
+        assert!(!tree.truncated, "a pruned tree should not report truncation");
+        assert_eq!(names(&tree.children), vec!["a.md", "b.md"]);
+    }
+
+    #[test]
+    fn a_pruned_directory_does_not_consume_the_cap() {
+        // Same rule one level down: descending a directory that survives pruning
+        // shouldn't charge for the files it discards.
+        let dir = TempDir::new("cap-pruned-dir");
+        for i in 0..30 {
+            dir.write(&format!("assets/img{i}.png"), "");
+        }
+        dir.write("keep.md", "");
+
+        let opts = ScanOptions {
+            max_entries: 4,
+            ..ScanOptions::default()
+        };
+        let tree = WalkdirScanner.scan(dir.path(), &opts).expect("scan failed");
+
+        assert!(!tree.truncated);
+        assert_eq!(names(&tree.children), vec!["keep.md"]);
+    }
+
+    #[test]
     fn does_not_report_truncation_for_a_complete_scan() {
         let dir = TempDir::new("no-truncate");
         dir.write("a.md", "");
@@ -465,6 +567,58 @@ mod tests {
             TreeNode::File { path, .. } => {
                 assert!(!path.contains('\\'), "got {path}");
                 assert!(path.ends_with("/a/inner.md"), "got {path}");
+            }
+            other => panic!("expected a file, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn child_paths_are_prefixed_by_the_canonical_root() {
+        // The invariant that makes `wire_lexical` safe here: the root is canonicalized
+        // once and every child path is that root plus literal entry names. If a child
+        // path ever stopped being derived from the walked root, it could reach JS
+        // un-normalized — two spellings of one file, which reads as two files.
+        let dir = TempDir::new("wire-prefix");
+        dir.write("a/b/inner.md", "");
+
+        let tree = scan(&dir);
+        let a = children_of(&tree.children, "a");
+        let b = children_of(a, "b");
+
+        match &b[0] {
+            TreeNode::File { path, .. } => {
+                assert!(
+                    path.starts_with(&tree.path),
+                    "{path} is not under root {}",
+                    tree.path
+                );
+            }
+            other => panic!("expected a file, got {other:?}"),
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_symlinked_root_is_resolved_to_its_target() {
+        // The root *is* canonicalized, so opening a symlink to a folder yields the
+        // target's path. That keeps identity stable when the same folder is reached
+        // both directly and through a link — otherwise the document cache would hold
+        // two entries for one file.
+        let dir = TempDir::new("symlink-root");
+        let real = dir.mkdir("real");
+        std::fs::write(real.join("a.md"), "").expect("write failed");
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).expect("symlink failed");
+
+        let tree = WalkdirScanner
+            .scan(&link, &ScanOptions::default())
+            .expect("scan failed");
+
+        assert!(tree.path.ends_with("/real"), "got {}", tree.path);
+        // And children are derived from the resolved root, not the link.
+        match &tree.children[0] {
+            TreeNode::File { path, .. } => {
+                assert!(path.contains("/real/"), "got {path}");
             }
             other => panic!("expected a file, got {other:?}"),
         }

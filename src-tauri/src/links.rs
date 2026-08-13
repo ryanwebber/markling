@@ -104,7 +104,7 @@ pub fn contains(root: &Path, path: &Path) -> bool {
 }
 
 /// Resolve a link target found in `from` against a set of open roots.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn resolve_relative(from: String, href: String, roots: Vec<String>) -> Result<Resolved> {
     let (target, _fragment) = split_fragment(&href);
 

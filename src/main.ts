@@ -29,7 +29,7 @@ import {
   createMarkedRenderer,
   type Sanitizer,
 } from "./markdown/marked-renderer.ts";
-import { elementIdForFragment } from "./markdown/slug.ts";
+import { elementIdForFragment, scrollToElementId } from "./markdown/slug.ts";
 import { createPluginHost } from "./plugins/host.ts";
 import { loadUserPlugins } from "./plugins/loader.ts";
 import { createMermaidPlugin } from "./plugins/mermaid.ts";
@@ -303,11 +303,7 @@ function wireLinks(actions: SessionActions): void {
 /** Scroll a heading into view by its href fragment. */
 function scrollToFragment(fragment: string): void {
   if (fragment === "") return;
-
-  const target = document.getElementById(elementIdForFragment(fragment));
-  if (!target) return;
-
-  target.scrollIntoView({ behavior: "smooth", block: "start" });
+  scrollToElementId(elementIdForFragment(fragment));
 }
 
 /**

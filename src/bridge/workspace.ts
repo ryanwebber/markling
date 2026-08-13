@@ -34,14 +34,30 @@ export interface WorkspaceProvider {
 }
 
 /**
+ * How deep the first scan of a folder goes.
+ *
+ * One level, because that's all the UI needs to be usable: the root's own rows are
+ * visible, and `index.md`/`readme.md` — the entry point a folder opens to — live at
+ * the top level by definition. A depth-1 scan of any folder is sub-millisecond,
+ * against 114ms for a deep one on a 24k-file tree.
+ *
+ * The deep scan follows immediately and replaces it. See `openPaths`.
+ */
+export const SHALLOW_DEPTH = 1;
+
+/**
  * v1: delegates to Rust's `read_folder`, which walks eagerly and prunes.
  *
  * Eager means `toggleExpanded` never touches IPC — the whole tree is already in
  * the store, so expansion is pure state.
+ *
+ * The scan runs off Rust's main thread (`#[tauri::command(async)]` on `read_folder`),
+ * so its duration costs the user nothing as long as nothing awaits it before showing
+ * the UI — which is what the two-pass open in `openPaths` ensures.
  */
 export function createRustWorkspace(ipc: Ipc): WorkspaceProvider {
   return {
-    scan: (path) => ipc.readFolder(path),
+    scan: (path, opts) => ipc.readFolder(path, opts),
     capabilities: { lazy: false, streaming: false },
   };
 }

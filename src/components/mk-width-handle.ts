@@ -123,14 +123,16 @@ export class MkWidthHandle extends LitElement {
 
       /* A readout, shown only while dragging.
          Without it the handle gives no indication of what it's setting, and the
-         article's own reflow is too subtle to read as a number. Placed to the right
-         of the grip, where the widening gutter gives it room. */
+         article's own reflow is too subtle to read as a number. Placed *above* the
+         grip: to the right it sat in the gutter, which is the one part of the window
+         whose width the drag itself is changing — so the label drifted with the edge
+         and ran out of room at the wide clamp. Above, it moves only with the grip. */
       .readout {
         position: absolute;
-        top: 50%;
-        left: 100%;
-        transform: translateY(-50%);
-        margin-left: 0.35rem;
+        bottom: 100%;
+        left: 50%;
+        transform: translateX(-50%);
+        margin-bottom: 0.35rem;
         padding: 0.15rem 0.4rem;
         border-radius: 4px;
         background: var(--mk-color-surface);

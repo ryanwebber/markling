@@ -16,6 +16,7 @@ import type {
   FolderTree,
   PathKind,
   Resolved,
+  ScanOptions,
   Settings,
   Stylesheet,
   ThemeInfo,
@@ -58,6 +59,14 @@ export interface FakeIpcCalls {
   watches: WatchRequest[];
   readDocuments: string[];
   readFolders: string[];
+  /**
+   * Every folder scan as `{ path, maxDepth }`, in order.
+   *
+   * Depth is recorded because the two-pass open is only observable through it: both
+   * passes hit the same path, and only the requested depth distinguishes the fast
+   * first pass from the deep one behind it.
+   */
+  folderScans: { path: string; maxDepth?: number }[];
   editStylesheet: number;
   /** Every settings object written, in order. */
   settingsWrites: Settings[];
@@ -99,19 +108,28 @@ function nameOf(path: string): string {
  *   - markdown files only
  *   - a directory with no markdown descendant at any depth is omitted
  *   - directories before files, then case-insensitive by name
+ *   - `maxDepth` limits how deep the walk goes
  *
  * Because only markdown files are ever inserted, "has surviving children" is the
  * pruning test — same reasoning as the Rust post-order walk.
+ *
+ * `maxDepth` is modelled rather than ignored because the two-pass folder open depends
+ * on a depth-1 scan differing from a full one. A fake that returned the whole tree
+ * either way would make those tests pass against a fiction.
  */
 export function buildFakeTree(
   files: Record<string, string>,
   root: string,
+  maxDepth = Infinity,
 ): FolderTree {
   const normalizedRoot = root.replace(/\/+$/, "");
   const prefix = `${normalizedRoot}/`;
   const descendants = Object.keys(files)
     .filter((p) => p.startsWith(prefix))
-    .filter((p) => isMarkdownPath(p));
+    .filter((p) => isMarkdownPath(p))
+    // Depth is the number of path segments below the root, so a root-level file is 1 —
+    // matching walkdir, where `max_depth: 1` yields the root's immediate entries.
+    .filter((p) => p.slice(prefix.length).split("/").length <= maxDepth);
 
   const dirs = new Map<string, TreeNode[]>();
   const ensure = (dir: string): TreeNode[] => {
@@ -219,6 +237,7 @@ export function createFakeIpc(options: FakeIpcOptions = {}): FakeIpc {
     watches: [],
     readDocuments: [],
     readFolders: [],
+    folderScans: [],
     editStylesheet: 0,
     settingsWrites: [],
     newWindows: [],
@@ -310,13 +329,14 @@ export function createFakeIpc(options: FakeIpcOptions = {}): FakeIpc {
       };
     },
 
-    async readFolder(path: string): Promise<FolderTree> {
+    async readFolder(path: string, opts?: ScanOptions): Promise<FolderTree> {
       checkFailure("readFolder");
       calls.readFolders.push(path);
+      calls.folderScans.push({ path, maxDepth: opts?.maxDepth });
       if (!isFolder(path)) {
         throw { kind: "notADirectory", message: `not a directory: ${path}` };
       }
-      return buildFakeTree(files, path);
+      return buildFakeTree(files, path, opts?.maxDepth);
     },
 
     async classifyPaths(paths: string[]): Promise<PathKind[]> {

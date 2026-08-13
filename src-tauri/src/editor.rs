@@ -69,7 +69,7 @@ fn resolve(env_editor: Option<&str>, configured: Option<&str>) -> Editor {
 }
 
 /// Open a document for editing.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn edit_document(app: tauri::AppHandle, path: String) -> Result<()> {
     let target = paths::from_wire(&path);
     if !target.is_file() {

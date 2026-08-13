@@ -115,11 +115,14 @@ describe("mk-timestamp", () => {
   }
 
   /**
-   * The rendered text, or "" when nothing was rendered.
+   * The rendered date text, or "" when nothing was rendered.
    *
    * Reads the `.stamp` element rather than the whole shadow root: jsdom has no
    * `adoptedStyleSheets`, so Lit falls back to injecting a `<style>` tag and the
    * root's `textContent` is mostly CSS.
+   *
+   * The leading separator is excluded — it's punctuation joining this to the
+   * filename, not part of the date. `separatorOf` covers it separately.
    */
   async function textOf(modified: number | null): Promise<string> {
     const element = mount(modified) as HTMLElement & {
@@ -127,8 +130,25 @@ describe("mk-timestamp", () => {
     };
     await element.updateComplete;
     const stamp = element.shadowRoot?.querySelector(".stamp");
+    if (!stamp) return "";
+
+    // Cloned and stripped rather than walked child by child: Lit's expression
+    // markers are comment nodes, and reading them individually would splice
+    // "?lit$…" into the middle of the text. `textContent` ignores comments.
+    const copy = stamp.cloneNode(true) as Element;
+    copy.querySelector(".separator")?.remove();
+
     // Collapsed: the template's indentation is not part of what's displayed.
-    return stamp?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+    return copy.textContent?.replace(/\s+/g, " ").trim() ?? "";
+  }
+
+  /** The separator element, or null when it wasn't rendered. */
+  async function separatorOf(modified: number | null): Promise<Element | null> {
+    const element = mount(modified) as HTMLElement & {
+      updateComplete: Promise<unknown>;
+    };
+    await element.updateComplete;
+    return element.shadowRoot?.querySelector(".separator") ?? null;
   }
 
   test("renders the relative time with a label", async () => {
@@ -146,7 +166,7 @@ describe("mk-timestamp", () => {
     expect(await textOf(Number.NaN)).toBe("");
   });
 
-  test("carries the exact date as a tooltip", async () => {
+  test("carries the exact date as an accessible name", async () => {
     // The relative form is short by design, so the precise value has to remain
     // reachable somewhere.
     const element = mount(ago(3 * HOUR)) as HTMLElement & {
@@ -157,5 +177,22 @@ describe("mk-timestamp", () => {
     const title = element.shadowRoot?.querySelector(".stamp")?.getAttribute("title");
     expect(title).toBeTruthy();
     expect(title).toContain("2026");
+  });
+
+  test("separates itself from the filename it follows", async () => {
+    // It renders into the titlebar directly after the document name, so without
+    // punctuation the two run together as "SAMPLE.mdModified 3 hours ago".
+    const separator = await separatorOf(ago(3 * HOUR));
+    expect(separator?.textContent).toBe("·");
+    // Punctuation, not content — a screen reader announcing "middle dot" between
+    // the name and the date adds nothing.
+    expect(separator?.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  test("drops the separator along with the date", async () => {
+    // The separator lives inside `.stamp` precisely so it can't outlive the date:
+    // a "·" trailing the filename with nothing after it reads as a truncated title.
+    expect(await separatorOf(null)).toBeNull();
+    expect(await separatorOf(Number.NaN)).toBeNull();
   });
 });
