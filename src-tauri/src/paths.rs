@@ -29,6 +29,26 @@ fn absolute(path: &Path) -> PathBuf {
     }
 }
 
+/// Absolutize against an explicitly supplied working directory.
+///
+/// Needed because the process's own cwd is the wrong answer for CLI arguments. A
+/// second `markling notes.md` reaches the running instance over the single-instance
+/// socket, and that instance's cwd is wherever *it* was started — usually `/` when
+/// launched from Finder or `open`. The calling shell's cwd travels alongside argv
+/// (the plugin sends it), so relative arguments must resolve against that instead.
+///
+/// Falls back to the process cwd when `base` is empty or itself relative, which is
+/// what the plugin yields if it couldn't read the caller's directory.
+pub fn absolute_within(path: &Path, base: &Path) -> PathBuf {
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    if base.is_absolute() {
+        return base.join(path);
+    }
+    absolute(path)
+}
+
 /// The string form sent over IPC. Always derive payload paths from this.
 pub fn wire(path: &Path) -> String {
     wire_lexical(&canonical(path))
@@ -198,5 +218,42 @@ mod tests {
         let restored = from_wire(&wire(&file));
 
         assert!(restored.exists(), "{restored:?} should exist");
+    }
+
+    #[test]
+    fn absolute_within_resolves_against_the_given_base() {
+        // The CLI case: `markling notes.md` run from /w must mean /w/notes.md, even
+        // though the receiving process's own cwd is somewhere else entirely.
+        assert_eq!(
+            absolute_within(Path::new("notes.md"), Path::new("/w")),
+            PathBuf::from("/w/notes.md")
+        );
+    }
+
+    #[test]
+    fn absolute_within_leaves_an_absolute_path_alone() {
+        assert_eq!(
+            absolute_within(Path::new("/elsewhere/a.md"), Path::new("/w")),
+            PathBuf::from("/elsewhere/a.md")
+        );
+    }
+
+    #[test]
+    fn absolute_within_handles_dot_segments() {
+        // Not normalized here — `wire`/`canonical` collapse these later. Pinned so a
+        // future "tidy up" doesn't assume this function does it.
+        assert_eq!(
+            absolute_within(Path::new("./sub/../a.md"), Path::new("/w")),
+            PathBuf::from("/w/./sub/../a.md")
+        );
+    }
+
+    #[test]
+    fn absolute_within_falls_back_when_the_base_is_unusable() {
+        // The plugin yields an empty cwd if it couldn't read the caller's directory.
+        // Falling back to the process cwd still produces an absolute path, which is
+        // what every downstream consumer requires.
+        assert!(absolute_within(Path::new("a.md"), Path::new("")).is_absolute());
+        assert!(absolute_within(Path::new("a.md"), Path::new("relative/base")).is_absolute());
     }
 }

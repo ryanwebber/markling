@@ -41,14 +41,33 @@ pub fn run() {
     // handing its argv to the instance that's already running.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            let queue = app.state::<launch::LaunchQueue>();
-            queue.submit(app, launch::paths_from_argv(argv));
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            // `cwd` is the *calling* shell's directory, sent over the socket alongside
+            // argv. Using it is what makes `markling ./notes` work: this process's own
+            // cwd is wherever it was launched from, typically `/` under `open`.
+            //
+            // The decision lives in `second_launch` so it can be tested; only the
+            // acting half is here, since that needs an AppHandle and the main thread.
+            let paths = match launch::second_launch(argv, std::path::Path::new(&cwd)) {
+                launch::SecondLaunch::FocusExisting => {
+                    if let Some(window) = app.get_webview_window(launch::MAIN_WINDOW) {
+                        let _ = window.set_focus();
+                    }
+                    return;
+                }
+                launch::SecondLaunch::OpenWindows(paths) => paths,
+            };
 
-            // A second launch should surface the window that will show the file.
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_focus();
-            }
+            // Hopped onto the main thread: this callback runs on the async runtime, and
+            // building a webview anywhere else fails at runtime.
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                for path in paths {
+                    if let Err(err) = launch::spawn_window(&handle, &path) {
+                        eprintln!("[markling] could not open a window for {path:?}: {err}");
+                    }
+                }
+            });
         }));
     }
 
@@ -73,8 +92,17 @@ pub fn run() {
             }
 
             // Files named on the command line at first launch.
+            //
+            // These load into the main window rather than spawning another: this *is*
+            // the window the user just started.
+            //
+            // A `--cwd=` flag wins over this process's own directory, which is `/` when
+            // launched through `open` — see `CWD_FLAG`.
             let argv: Vec<String> = std::env::args().collect();
-            let initial = launch::paths_from_argv(argv);
+            let cwd = launch::cwd_from_argv(argv.iter()).unwrap_or_else(|| {
+                std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("/"))
+            });
+            let initial = launch::paths_from_argv(argv, &cwd);
             if !initial.is_empty() {
                 app.state::<launch::LaunchQueue>()
                     .submit(app.handle(), initial);
