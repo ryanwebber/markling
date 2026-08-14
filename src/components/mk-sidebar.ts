@@ -7,6 +7,11 @@
  *
  * `activePath` is a separate property rather than a flag inside each row, so
  * moving the selection re-renders two rows (old and new) instead of all of them.
+ *
+ * Layout is three nested boxes, and the nesting is load-bearing: the host clips,
+ * `.scroll` scrolls, and an inner element hosts the rows. Collapsing the inner two
+ * hands the virtualizer the scroll container, which it resizes to the full list —
+ * see the comment on `.items` for what that broke.
  */
 
 import { LitElement, css, html, nothing, type TemplateResult } from "lit";
@@ -44,7 +49,37 @@ export class MkSidebar extends LitElement {
         /* Top padding clears the traffic lights, which float over this column. */
         padding: calc(var(--mk-titlebar-height) + 0.25rem) 0.375rem 0.75rem;
         overflow-y: auto;
+        /* Names truncate instead of scrolling sideways. Stated rather than left
+           at visible: with one axis auto, visible on the other computes to auto
+           too, which is where the stray horizontal scrollbar came from. */
+        overflow-x: hidden;
         overscroll-behavior: contain;
+      }
+
+      /* The virtualizer's host, and deliberately a *child* of the scroller
+         rather than the scroller itself.
+
+         Handed the scroll container, the virtualizer sets min-height on it to the
+         whole list's height and lays rows out absolutely inside it — so the
+         scroller grew to fit the entire list, the host's overflow clipped it, and
+         there was nothing left to scroll. The rows also anchor to the border box,
+         ignoring the titlebar padding above, so the first ones rode up under the
+         traffic lights and on top of the notice — which the virtualizer had itself
+         counted as row 0, since it positions every element child it finds. One
+         level of nesting fixes all three.
+
+         position is also set inline by the virtualizer; stated here so the
+         stacking context is visible in the stylesheet rather than only at runtime. */
+      .items {
+        position: relative;
+      }
+
+      /* Rows are positioned absolutely, and the flow layout emits no width for
+         them — so each would shrink-to-fit its longest name and overflow the
+         column sideways. A full-width row is what gives the label a bound to
+         ellipsize against. */
+      .items > mk-tree-item {
+        width: 100%;
       }
 
       .scroll::-webkit-scrollbar {
@@ -82,7 +117,9 @@ export class MkSidebar extends LitElement {
   protected override render(): TemplateResult {
     return html`
       <!-- tabindex is required: without it the nav can't take focus and the
-           keydown handler below would never fire. -->
+           keydown handler below would never fire. It stays on the scroller rather
+           than moving to the tree, so the focus ring outlines the visible column
+           instead of the full height of the list. -->
       <nav
         class="scroll"
         role="tree"
@@ -95,13 +132,27 @@ export class MkSidebar extends LitElement {
               Some files were omitted — this folder is larger than the scan limit.
             </p>`
           : nothing}
+        <!-- The notice is a sibling of the list, not a child: the virtualizer
+             treats every element child of its host as a list item.
+             role="none" keeps the rows owned by the tree above despite the extra
+             element — the wrapper exists for layout only.
+
+             The two branches render *different* elements on purpose, so closing a
+             large folder can't hand a plain list a host the virtualizer has
+             already written min-height and contain onto. Those inline styles are
+             never cleaned up, and inherited by a short list they leave a screen of
+             blank scroll below the rows. -->
         ${this.rows.length >= VIRTUALIZE_THRESHOLD
-          ? virtualize({
-              items: [...this.rows],
-              keyFunction: (row) => `${row.rootPath}:${row.path}`,
-              renderItem: (row) => this.#renderRow(row),
-            })
-          : this.rows.map((row) => this.#renderRow(row))}
+          ? html`<div class="items" role="none">
+              ${virtualize({
+                items: [...this.rows],
+                keyFunction: (row) => `${row.rootPath}:${row.path}`,
+                renderItem: (row) => this.#renderRow(row),
+              })}
+            </div>`
+          : html`<div role="none">
+              ${this.rows.map((row) => this.#renderRow(row))}
+            </div>`}
       </nav>
     `;
   }

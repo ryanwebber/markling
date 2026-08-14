@@ -236,11 +236,16 @@ export class MkTitlebar extends LitElement {
         >
           <!-- Stacked lines of decreasing width: a document outline. Distinct at 15px
                from the sidebar's rectangle and the theme's circle, which is the whole
-               requirement for an icon in a four-button row. -->
+               requirement for an icon in a four-button row.
+
+               Widths step 11 → 7 → 3 so every line stays centred on x=8: each start
+               moves in by 2 and each width shrinks by 4, which is what keeps the two
+               edges symmetrical. Earlier widths (11, 7.5, 4) drifted the centres to
+               8, 8.25, 8.5 — a visible rightward lean on the bottom line. -->
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <path d="M2.5 4h11" />
-            <path d="M4.5 8h7.5" />
-            <path d="M6.5 12h4" />
+            <path d="M4.5 8h7" />
+            <path d="M6.5 12h3" />
           </svg>
         </button>
       </div>

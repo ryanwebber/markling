@@ -190,7 +190,7 @@ export class MkTreeItem extends LitElement {
         role="treeitem"
         aria-expanded=${isDir ? String(this.expanded) : nothing}
         aria-selected=${this.active ? "true" : "false"}
-        title=${this.path}
+        title=${this.#tooltip()}
         @click=${this.#onClick}
         @contextmenu=${this.#onContextMenu}
       >
@@ -216,6 +216,25 @@ export class MkTreeItem extends LitElement {
           : nothing}
       </button>
     `;
+  }
+
+  /**
+   * Hover text: the full name, then the path it lives at.
+   *
+   * The name comes first and on its own line because that's the thing being
+   * hovered *for* — labels ellipsize at this column's width, so the tooltip is
+   * the only place a long filename can be read in full. The path stays as the
+   * second line: it's still the useful disambiguator between two files with the
+   * same name, and it was the whole tooltip before this.
+   *
+   * Not conditional on the label actually overflowing. Knowing that requires
+   * comparing `scrollWidth` against `clientWidth` after layout, per row, on every
+   * resize of the sidebar — a forced reflow in the one component tuned to render
+   * cheaply at scale. A tooltip that sometimes repeats the visible name costs
+   * nothing by comparison.
+   */
+  #tooltip(): string {
+    return this.name === this.path ? this.path : `${this.name}\n${this.path}`;
   }
 
   #icon(): TemplateResult {
