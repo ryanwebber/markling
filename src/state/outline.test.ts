@@ -15,7 +15,7 @@ import { JSDOM } from "jsdom";
 
 import { createMarkedRenderer, type Sanitizer } from "../markdown/marked-renderer.ts";
 import { ID_PREFIX } from "../markdown/slug.ts";
-import { extractOutline } from "./outline.ts";
+import { ancestorTrails, extractOutline, TRAIL_SEPARATOR } from "./outline.ts";
 
 /** Render markdown the way the app does, and return the mounted article. */
 async function article(markdown: string): Promise<Element> {
@@ -217,5 +217,83 @@ describe("edge cases", () => {
 
     expect(entries).toHaveLength(2);
     expect(entries.every((e) => e.id !== "")).toBe(true);
+  });
+});
+
+describe("ancestorTrails", () => {
+  /** Trails of rendered markdown, which is what the palette shows. */
+  async function trailsOf(markdown: string): Promise<string[]> {
+    return ancestorTrails(await outlineOf(markdown));
+  }
+
+  test("a top-level heading has no ancestors", async () => {
+    expect(await trailsOf("# One\n")).toEqual([""]);
+  });
+
+  test("names the chain above a nested heading", async () => {
+    // This is what replaces indentation in a *ranked* list: the parent of a match
+    // generally isn't in the list, so there's nothing to indent against.
+    const trails = await trailsOf("# Guide\n\n## Install\n\n### macOS\n");
+
+    expect(trails).toEqual([
+      "",
+      "Guide",
+      `Guide${TRAIL_SEPARATOR}Install`,
+    ]);
+  });
+
+  test("same-level headings are siblings, not a chain", async () => {
+    // The `>=` in the pop condition. With `>`, each `##` would nest under the previous
+    // one and the trail would grow without bound down a flat document.
+    const trails = await trailsOf("# Top\n\n## A\n\n## B\n\n## C\n");
+
+    expect(trails).toEqual(["", "Top", "Top", "Top"]);
+  });
+
+  test("a deeper heading closes back to its real parent", async () => {
+    const trails = await trailsOf("# Top\n\n## A\n\n### Deep\n\n## B\n");
+
+    expect(trails).toEqual([
+      "",
+      "Top",
+      `Top${TRAIL_SEPARATOR}A`,
+      // Back out to Top: the `###` is not an ancestor of the `##` that follows it.
+      "Top",
+    ]);
+  });
+
+  test("nests across a skipped level", async () => {
+    // `#` then `###` are two steps apart, but one is unambiguously inside the other —
+    // which is why nesting is decided by `level` rather than the normalized `depth`.
+    const trails = await trailsOf("# Top\n\n### Deep\n");
+
+    expect(trails).toEqual(["", "Top"]);
+  });
+
+  test("a document with no top-level heading still nests", async () => {
+    // Common: the `#` is the filename, so the document starts at `##`. Depth is
+    // normalized to 0 for those, but they're still parents of the `###`s beneath them.
+    const trails = await trailsOf("## A\n\n### Under A\n");
+
+    expect(trails).toEqual(["", "A"]);
+  });
+
+  test("a later shallower heading is nobody's descendant", async () => {
+    // The case that breaks a naive stack keyed on depth: `##` appears first, then `#`.
+    const trails = await trailsOf("## Second\n\n# First\n");
+
+    expect(trails).toEqual(["", ""]);
+  });
+
+  test("returns one trail per entry, in order", async () => {
+    // The palette pairs these with entries by index, so a length mismatch would
+    // silently attach the wrong trail to every row after the discrepancy.
+    const entries = await outlineOf("# A\n\n## B\n\n### C\n\n# D\n");
+
+    expect(ancestorTrails(entries)).toHaveLength(entries.length);
+  });
+
+  test("is empty for an empty outline", () => {
+    expect(ancestorTrails([])).toEqual([]);
   });
 });

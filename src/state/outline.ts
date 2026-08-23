@@ -81,3 +81,46 @@ export function extractOutline(root: Element | null): OutlineEntry[] {
     depth: Math.max(0, h.level - shallowest),
   }));
 }
+
+/**
+ * How ancestor headings are joined into a trail.
+ *
+ * A chevron rather than a slash, which would read as a file path — the two hints share
+ * a column in the palette and must not be mistaken for one another. Exported so the
+ * side that splits a trail back apart for display uses the same definition as the side
+ * that built it.
+ */
+export const TRAIL_SEPARATOR = " › ";
+
+/**
+ * The ancestor heading trail of each entry, in the same order.
+ *
+ * This is what lets a flat, *ranked* list of sections still show hierarchy. The outline
+ * panel can indent, because it renders headings in document order; a search result list
+ * cannot — the parent of a match generally isn't in the list at all, so an indent would
+ * be a measurement with nothing to measure against. Naming the ancestors carries the
+ * same information and survives filtering.
+ *
+ * Empty for a top-level heading, which has no ancestors.
+ *
+ * Nesting is decided by `level` (the tag) rather than `depth` (the normalized indent),
+ * so a document that skips from `#` to `###` still nests the `###` under the `#` —
+ * they're two steps apart, but one is unambiguously inside the other.
+ */
+export function ancestorTrails(entries: readonly OutlineEntry[]): string[] {
+  const trails: string[] = [];
+  /** Headings currently open above the cursor, shallowest first. */
+  const open: OutlineEntry[] = [];
+
+  for (const entry of entries) {
+    // Anything at or below this heading's level is closed by it: a sibling or a deeper
+    // heading is not an ancestor. `>=` rather than `>` is what makes a run of same-level
+    // headings siblings rather than a chain.
+    while (open.length > 0 && open[open.length - 1].level >= entry.level) open.pop();
+
+    trails.push(open.map((ancestor) => ancestor.text).join(TRAIL_SEPARATOR));
+    open.push(entry);
+  }
+
+  return trails;
+}

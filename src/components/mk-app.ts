@@ -48,7 +48,7 @@ import { chromeBase } from "../styles/chrome.ts";
 import type { Configurable } from "./configurable.ts";
 import { gripPosition } from "./handle-position.ts";
 import { scrollToElementId } from "../markdown/slug.ts";
-import { extractOutline, type OutlineEntry } from "../state/outline.ts";
+import { extractOutline, ancestorTrails, type OutlineEntry } from "../state/outline.ts";
 
 import "./mk-content.ts";
 import "./mk-empty-state.ts";
@@ -376,12 +376,16 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
     null;
 
   /**
-   * Headings of the active document, captured when the outline panel opens.
+   * Headings of the active document, captured when the outline panel or the palette
+   * opens.
    *
    * Read on open rather than kept in sync. Measured at 0.3ms for SAMPLE.md and 1.1ms
    * for an 800-heading document, against the cost of caching it: invalidation on
    * document change, revision bump, *and* plugin enhancement — three chances to show a
    * stale list, to save a millisecond nobody can perceive.
+   *
+   * Shared by both surfaces rather than held twice: they show the same headings of the
+   * same document, and only one of them can be open at a time.
    */
   #outline: readonly OutlineEntry[] = [];
 
@@ -603,8 +607,17 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
     this.dragging = dragging;
   }
 
-  /** Open the quick-open palette. Called by the command of the same name. */
+  /**
+   * Open the quick-open palette. Called by the command of the same name.
+   *
+   * Captures the outline here, for the same reason `openOutline` does — the palette
+   * offers the open document's sections, and they're read from the mounted article
+   * rather than kept in sync. Doing it on open rather than inside `#paletteItems` also
+   * matters for a second reason: that method runs on every render while the palette is
+   * showing, so extracting there would re-walk the article on every keystroke.
+   */
   openPalette(): void {
+    this.#outline = this.#canShowOutline() ? extractOutline(this.#article) : [];
     this.paletteOpen = true;
   }
 
@@ -1211,10 +1224,11 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
   }
 
   /**
-   * Files and commands as one candidate list.
+   * Files, sections, and commands as one candidate list.
    *
    * Built on open rather than held in state: the palette is transient, and
-   * recomputing per open is cheaper than keeping a derived list in sync.
+   * recomputing per open is cheaper than keeping a derived list in sync. The outline it
+   * reads from was captured by `openPalette` — see `#outline`.
    */
   #paletteItems(): PaletteItem[] {
     const state = this.#store.state;
@@ -1228,6 +1242,20 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
       rank: candidate.depth,
     }));
 
+    // Ancestor names rather than an indent: a ranked list can't indent meaningfully,
+    // because a match's parent generally isn't in the list to indent against.
+    const trails = ancestorTrails(this.#outline);
+    const sections: PaletteItem[] = this.#outline.map((entry, index) => ({
+      kind: "section",
+      // The DOM id verbatim, prefix and all — it's what `getElementById` gets handed.
+      id: entry.id,
+      label: entry.text,
+      detail: trails[index] ?? "",
+      // Heading depth as the tiebreak, mirroring directory depth for files: among
+      // comparable matches, the shallower heading is the more likely target.
+      rank: entry.depth,
+    }));
+
     const commands: PaletteItem[] = this.#commands
       .forSurface("palette")
       .map((command) => ({
@@ -1237,19 +1265,30 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
         detail: command.binding ? formatBinding(command.binding) : "",
       }));
 
-    // Files first: in a folder-based viewer this is primary navigation, and
-    // commands are the secondary use.
-    return [...files, ...commands];
+    // Files first: in a folder-based viewer this is primary navigation. Sections next,
+    // then commands — the palette's own grouping relies on this order only for the
+    // unfiltered list, but keeping it here means the two agree.
+    return [...files, ...sections, ...commands];
   }
 
   #onPaletteChoose = (event: CustomEvent<{ item: PaletteItem }>): void => {
     const { item } = event.detail;
     this.paletteOpen = false;
 
-    if (item.kind === "file") {
-      void this.#actions.navigate(item.id);
-    } else {
-      this.#commands.invoke(item.id);
+    switch (item.kind) {
+      case "file":
+        void this.#actions.navigate(item.id);
+        return;
+
+      case "section":
+        // Scrolls without navigating, exactly as the outline panel and an in-document
+        // anchor click do — so jumping within a document doesn't fill the back stack
+        // with positions in one file.
+        scrollToElementId(item.id);
+        return;
+
+      default:
+        this.#commands.invoke(item.id);
     }
   };
 }

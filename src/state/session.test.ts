@@ -55,6 +55,20 @@ function layoutOnPaint(h: Harness, scrollableHeight: number, path: string): void
 }
 
 /**
+ * Wait for a fire-and-forget reload to finish.
+ *
+ * A native `document-changed` event is dispatched without a promise to await, so tests
+ * that emit one have to wait for the work it starts. `h.flush()` (a microtask) is not
+ * enough: reloading the *active* document routes through `navigate`, which yields to
+ * paint — a macrotask in the node environment — before committing. Waiting a microtask
+ * would observe the intermediate `loading` state instead of the reloaded content.
+ */
+async function afterReload(h: Harness): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await h.flush();
+}
+
+/**
  * Wait for the frame layout happens on.
  *
  * `navigate` no longer awaits the scroll being applied — it reserves the position and
@@ -1342,6 +1356,53 @@ describe("scroll targets", () => {
     expect(h.scroll.get()).toBe(640);
   });
 
+  test("a reload keeps your place even though the skeleton collapses the range", async () => {
+    // The bug this guards: an external edit (saving in your editor) sent the viewer back
+    // to the top. `reloadDocument` called `loadDocument` directly, bypassing `navigate`,
+    // so nothing reserved the position — and the `loading` skeleton is shorter than the
+    // document, so the browser clamped the offset to that collapsed range before the new
+    // content arrived.
+    //
+    // The collapse has to be modelled for this to be a real guard: with an unclamped
+    // scroller nothing is ever lost, so the test would pass with the bug present. Layout
+    // shrinks to zero when the skeleton lands, then settles at the new height.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w/notes.md"]);
+
+    h.scroll.simulateLayout(4000);
+    h.scroll.scrollTo(1200);
+
+    const stop = h.store.subscribe((s) => {
+      if (s.documents.get("/w/notes.md")?.status !== "loading") return;
+      stop();
+      h.scroll.simulateLayout(0);
+      layoutOnPaint(h, 4000, "/w/notes.md");
+    });
+
+    h.ipc.mutate("/w/notes.md", "# Edited externally");
+    await h.actions.reloadDocument("/w/notes.md");
+    await afterLayout();
+
+    expect(h.scroll.get()).toBe(1200);
+  });
+
+  test("a reload shows the new content rather than the cached copy", async () => {
+    // `navigate` restores from cache when it can, and for a reload the cached entry *is*
+    // the stale content being replaced — so the reload path has to opt out of it or the
+    // edit would never appear.
+    const h = createHarness({ files: SAMPLE_FILES });
+    await h.actions.openPaths(["/w/notes.md"]);
+    h.scroll.simulateLayout(4000);
+
+    h.ipc.mutate("/w/notes.md", "# Edited externally");
+    await h.actions.reloadDocument("/w/notes.md");
+    await afterLayout();
+
+    expect(h.state().documents.get("/w/notes.md")).toMatchObject({
+      text: "# Edited externally",
+    });
+  });
+
   test("a scroll target does not disturb the recorded history position", async () => {
     // Opening at a preview's offset is a normal forward navigation, so going back must
     // still land where the user actually was — not at the preview's offset.
@@ -1550,7 +1611,7 @@ describe("native events", () => {
 
     h.ipc.mutate("/w/notes.md", "# Edited externally");
     h.events.emit.onDocumentChanged("/w/notes.md");
-    await h.flush();
+    await afterReload(h);
 
     expect(h.state().documents.get("/w/notes.md")).toMatchObject({
       text: "# Edited externally",

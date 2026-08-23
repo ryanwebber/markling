@@ -709,7 +709,10 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
       const outgoing = previous === null ? 0 : scroll.get();
 
       const cached = store.state.documents.get(path);
-      const isCached = cached?.status === "loaded";
+      // A reload deliberately ignores the cache: the cached entry *is* the stale
+      // content the watcher is telling us to replace, so restoring it would show the
+      // old document and never re-read the file.
+      const isCached = reason !== "reload" && cached?.status === "loaded";
       // Captured before the `loading` update below discards the current entry.
       const revision = nextRevision(path);
 
@@ -746,10 +749,18 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
       // `scrollTop` comes from a hover preview: clicking one opens the document where
       // you'd scrolled to inside the miniature, so reading continues rather than
       // restarting. History supplies its own recorded position.
+      //
+      // A **reload** supplies the position the document is already at. It has to be
+      // *reserved* rather than simply left alone: the loading state swaps in a skeleton
+      // that is shorter than most documents, and the browser clamps `scrollTop` to that
+      // collapsed range — so doing nothing loses the offset before the new content
+      // arrives. `outgoing` was read at the top, before any of that.
       const target =
         reason === "history"
           ? (history.current(store.state.history)?.scrollTop ?? 0)
-          : options?.scrollTop;
+          : reason === "reload"
+            ? outgoing
+            : options?.scrollTop;
 
       // Reserved *before* the content is requested, not applied after it arrives.
       //
@@ -915,6 +926,22 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
       // Ignore churn for files we aren't holding — the watcher is coarser than
       // the document cache, by design.
       if (!store.state.documents.has(path)) return;
+
+      // The active document goes through `navigate`, which is what keeps your place.
+      //
+      // Calling `loadDocument` directly was the bug: it marks the path `loading`, which
+      // swaps in a skeleton shorter than the document, and the browser clamps the
+      // scroll offset to that collapsed range. The position was gone before the new
+      // content arrived, so saving in an editor sent you back to the top. `navigate`
+      // reserves the outgoing offset first — see the `reload` reason.
+      //
+      // A background document has no scroll position to keep and must not become
+      // active, so it still loads directly.
+      if (store.state.activePath === path) {
+        await actions.navigate(path, "reload");
+        return;
+      }
+
       await loadDocument(path);
     },
 
