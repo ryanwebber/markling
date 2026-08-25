@@ -103,6 +103,20 @@ const VIEW_ITEMS: &[Entry] = &[
     item("view.find", "Find in Document…", "CmdOrCtrl+F"),
 ];
 
+/// Zoom, in the order every other app puts it: in, out, then back to normal.
+///
+/// The accelerators are `+`/`-`/`0`, and `+` is the one worth explaining. muda parses `+`
+/// as a *key* here (it splits on the last `+`, so `CmdOrCtrl++` is unambiguous), and macOS
+/// renders it as ⌘+ — which is what users look for. The JS side declares the same command
+/// as `mod+=`, because that's the unshifted key an event actually reports; `bindingOfEvent`
+/// folds `+` back onto `=` so both keystrokes work. The two spellings are deliberate, and
+/// `accelerators_agree_with_bindings` in `app-commands.test.ts` knows about the pair.
+const VIEW_ZOOM_ITEMS: &[Entry] = &[
+    item("view.zoomIn", "Zoom In", "CmdOrCtrl++"),
+    item("view.zoomOut", "Zoom Out", "CmdOrCtrl+-"),
+    item("view.zoomReset", "Actual Size", "CmdOrCtrl+0"),
+];
+
 const VIEW_THEME_ITEMS: &[Entry] = &[
     plain("theme.editStylesheet", "Edit Custom CSS"),
     plain("plugins.reveal", "Open Plugins Folder"),
@@ -120,6 +134,7 @@ fn all_entry_ids() -> Vec<&'static str> {
         GO_ITEMS,
         GO_JUMP_ITEMS,
         VIEW_ITEMS,
+        VIEW_ZOOM_ITEMS,
         VIEW_THEME_ITEMS,
     ]
     .iter()
@@ -136,6 +151,7 @@ fn all_accelerators() -> Vec<&'static str> {
         GO_ITEMS,
         GO_JUMP_ITEMS,
         VIEW_ITEMS,
+        VIEW_ZOOM_ITEMS,
         VIEW_THEME_ITEMS,
     ]
     .iter()
@@ -245,6 +261,9 @@ pub fn install(app: &tauri::AppHandle) -> Result<()> {
     append_entries(app, &view, VIEW_ITEMS, &state)?;
     view.append(&PredefinedMenuItem::separator(app).map_err(menu_error)?)
         .map_err(menu_error)?;
+    append_entries(app, &view, VIEW_ZOOM_ITEMS, &state)?;
+    view.append(&PredefinedMenuItem::separator(app).map_err(menu_error)?)
+        .map_err(menu_error)?;
     append_entries(app, &view, VIEW_THEME_ITEMS, &state)?;
 
     let window = Submenu::new(app, "Window", true).map_err(menu_error)?;
@@ -336,27 +355,41 @@ pub fn set_menu_enabled(
 /// test helper. The grammar is small and stable: `Modifier+…+Key`, with the modifier set
 /// below taken from `muda::accelerator::parse_modifier`.
 ///
+/// The split mirrors `muda::accelerator::split_key_and_modifiers`, which uses `rfind('+')`
+/// rather than splitting on every `+`. That matters for exactly one accelerator we declare:
+/// `CmdOrCtrl++`, where the key *is* `+`. Splitting naively yields an empty final segment
+/// and rejects a perfectly valid string — which would fail this test for the zoom-in item
+/// while the item itself worked fine.
+///
 /// The risk of a reimplementation drifting is real but bounded in the safe direction: if
 /// muda ever accepts *more* than this, a valid accelerator is wrongly rejected and the
 /// test fails loudly. The failure mode is a false alarm, not a silent pass.
 #[cfg(test)]
 fn accelerator_is_valid(accelerator: &str) -> bool {
-    let mut parts = accelerator.split('+').collect::<Vec<_>>();
+    let accelerator = accelerator.trim();
 
-    let Some(key) = parts.pop() else {
+    // The key is whatever follows the last `+`. When that's empty the key is `+` itself,
+    // and the trailing separator belongs to the key rather than the modifier list.
+    let Some(position) = accelerator.rfind('+') else {
+        // No modifier at all. Legal muda, but not something this app should declare: an
+        // unmodified accelerator steals the key from the document.
         return false;
     };
+
+    let (modifiers, key) = if accelerator[position + 1..].trim().is_empty() {
+        (accelerator[..position].trim_end_matches('+'), "+")
+    } else {
+        (&accelerator[..position], &accelerator[position + 1..])
+    };
+
     if key.trim().is_empty() {
         return false;
     }
-
-    // A bare key with no modifier is legal muda, but not something this app should
-    // declare: an unmodified accelerator steals the key from the document.
-    if parts.is_empty() {
+    if modifiers.is_empty() {
         return false;
     }
 
-    parts.iter().all(|token| is_modifier(token))
+    modifiers.split('+').all(is_modifier)
 }
 
 /// The modifier tokens muda accepts, case-insensitively.
@@ -408,6 +441,33 @@ mod tests {
     }
 
     #[test]
+    fn plus_as_a_key_is_accepted() {
+        // `CmdOrCtrl++` is the zoom-in accelerator, and the case that makes the split
+        // subtle: muda uses `rfind('+')`, so the last `+` is the key rather than a
+        // separator with nothing after it. A naive `split('+')` rejects this.
+        assert!(accelerator_is_valid("CmdOrCtrl++"));
+    }
+
+    #[test]
+    fn a_bare_key_with_no_modifier_is_rejected() {
+        // Guards the `+`-as-key branch from over-accepting. `+` alone parses in muda as an
+        // unmodified accelerator, which is legal there but not something this app may
+        // declare — it would steal the key from the document.
+        assert!(!accelerator_is_valid("+"));
+        assert!(!accelerator_is_valid("-"));
+    }
+
+    #[test]
+    fn a_trailing_separator_reads_as_the_plus_key() {
+        // Matching muda rather than being stricter than it: `CmdOrCtrl+` splits to an
+        // empty key, which muda then reads as `+` itself. Asserted so this helper is
+        // known to agree with the parser it stands in for, rather than merely being
+        // conservative — a helper that disagreed in *either* direction would make the
+        // accelerator test report something untrue.
+        assert!(accelerator_is_valid("CmdOrCtrl+"));
+    }
+
+    #[test]
     fn accelerators_use_the_cross_platform_modifier() {
         // `Cmd+O` shows correctly on macOS and silently means the Windows key elsewhere.
         // `CmdOrCtrl` resolves per platform, which is what makes one declaration right on
@@ -452,6 +512,7 @@ mod tests {
             GO_ITEMS,
             GO_JUMP_ITEMS,
             VIEW_ITEMS,
+            VIEW_ZOOM_ITEMS,
             VIEW_THEME_ITEMS,
         ] {
             for entry in group {

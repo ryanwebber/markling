@@ -24,6 +24,15 @@
   --mk-titlebar-height: 38px;
   --mk-radius: 6px;
 
+  /* Article zoom, as a percentage. Applied to the content pane only — the chrome
+   * stays at its native size, the way a browser's page zoom leaves the toolbar
+   * alone. Set from the View menu and ⌘+/⌘-; see `state/zoom.ts`.
+   *
+   * A theme may set this to ship a larger or smaller default measure, and the
+   * user's own choice still wins: `applyZoom` writes an inline property on
+   * `<html>`, which beats any `:root` rule regardless of layer order. */
+  --mk-zoom: 100%;
+
   /* Light palette */
   --mk-color-bg: #fdfdfc;
   --mk-color-surface: #f4f4f2;

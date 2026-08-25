@@ -28,6 +28,7 @@ import {
 import type { MarkdownRenderer } from "../markdown/renderer.ts";
 import * as history from "./history.ts";
 import { yieldToPaint } from "../scheduling.ts";
+import { clampZoom } from "./zoom.ts";
 import type { History } from "./history.ts";
 import type { Store } from "./store.ts";
 import { ancestorsOf, collectFiles, defaultDocumentFor, findNode } from "./tree.ts";
@@ -177,6 +178,13 @@ export interface SessionDeps {
    * property on the document root, and `session.ts` must stay runnable in node.
    */
   applyContentWidth?(rem: number | null): void;
+  /**
+   * Applies the article zoom, or clears the override for null.
+   *
+   * Injected for the same reason as the other appliers: it writes a custom property on
+   * the document root, and `session.ts` must stay runnable in node.
+   */
+  applyZoom?(percent: number | null): void;
   /** Defaults to a no-op; the shell installs a real one on mount. */
   scroll?: ScrollPort;
   /**
@@ -271,6 +279,14 @@ export interface SessionActions {
    */
   setContentWidth(rem: number | null, options?: { persist?: boolean }): Promise<void>;
   /**
+   * Set the article zoom to a whole percentage, or clear the override with null.
+   *
+   * Clamped to the ladder's range and rounded — see `state/zoom.ts`. Stepping is the
+   * caller's job (`zoomIn`/`zoomOut`), so this stays a setter and the ladder stays in one
+   * testable place rather than being spread across an action and a command.
+   */
+  setZoom(percent: number | null): Promise<void>;
+  /**
    * Show a transient message.
    *
    * Exists for boot-time reporting (a plugin that failed to load), where there is no action
@@ -306,6 +322,7 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
     applyStylesheet,
     applyTheme,
     applyContentWidth,
+    applyZoom,
     scroll = nullScrollPort,
     openExternal,
     runMenuCommand,
@@ -1053,9 +1070,17 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
           ? null
           : clampContentWidth(settings.contentWidth);
 
+      // Same treatment for the same reason. A hand-edited `"zoom": 5000` would render the
+      // article unreadably large with no UI left to fix it from, since the chrome the
+      // menu hangs off is unaffected by zoom but the document would be all anyone sees.
+      const zoom =
+        settings.zoom === null || settings.zoom === undefined
+          ? null
+          : clampZoom(settings.zoom);
+
       store.update((s) => ({
         ...s,
-        settings: { ...settings, theme: valid, contentWidth: width },
+        settings: { ...settings, theme: valid, contentWidth: width, zoom },
         editorAvailable,
         themes,
       }));
@@ -1064,6 +1089,9 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
       // user's explicit choice last means a theme's `--mk-content-width` doesn't
       // override the value they dragged to.
       if (width !== null) applyContentWidth?.(width);
+      // Same ordering argument: a theme may carry its own `--mk-zoom`, and the level the
+      // user chose has to win.
+      if (zoom !== null) applyZoom?.(zoom);
 
       if (valid !== null) await applyThemeByName(valid);
     },
@@ -1090,6 +1118,33 @@ export function createSessionActions(deps: SessionDeps): SessionActions {
       } catch (err) {
         // The width is already applied; failing to persist is worth reporting but
         // shouldn't snap the article back to a width the user just left.
+        store.update((s) => ({ ...s, notice: asIpcError(err).message }));
+      }
+    },
+
+    async setZoom(percent) {
+      const zoom = percent === null ? null : clampZoom(percent);
+
+      // Applied first, like the width — and unlike the width, this is *always* worth
+      // persisting: zoom is set by discrete steps rather than dragged, so there are no
+      // intermediate values the user is merely passing through.
+      applyZoom?.(zoom);
+
+      const changed = store.state.settings.zoom !== zoom;
+      store.update((s) =>
+        s.settings.zoom === zoom ? s : { ...s, settings: { ...s.settings, zoom } },
+      );
+
+      // Holding ⌘+ at the maximum repeats the keystroke, and each repeat clamps to the
+      // same level. Writing settings on every one of those would be a disk write per
+      // keyboard repeat for a value that didn't change.
+      if (!changed) return;
+
+      try {
+        await ipc.writeSettings(store.state.settings);
+      } catch (err) {
+        // Same trade as the width and the theme: the user has already seen the result,
+        // so reverting because a write failed is the worse surprise.
         store.update((s) => ({ ...s, notice: asIpcError(err).message }));
       }
     },

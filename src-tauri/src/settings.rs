@@ -26,12 +26,24 @@ pub struct Settings {
     /// Stored as whole `rem` so the file stays hand-editable, and clamped on read —
     /// see `sanitize`.
     pub content_width: Option<u32>,
+    /// Article zoom as a whole percentage, or None for 100%.
+    ///
+    /// A percentage rather than a factor so this stays an integer: `f64` would cost this
+    /// struct its `Eq`, and `1.25` in a hand-edited file is less obvious than `125`.
+    pub zoom: Option<u32>,
 }
 
 /// Bounds for the article width, mirroring `CONTENT_WIDTH_MIN`/`MAX` in
 /// `bridge/types.ts`.
 const CONTENT_WIDTH_MIN: u32 = 24;
 const CONTENT_WIDTH_MAX: u32 = 90;
+
+/// Bounds for article zoom, mirroring `ZOOM_MIN`/`ZOOM_MAX` in `state/zoom.ts`.
+///
+/// The ladder of steps in between lives only in TypeScript — Rust never steps, it only
+/// keeps a hand-edited file inside the range the UI can get back out of.
+const ZOOM_MIN: u32 = 50;
+const ZOOM_MAX: u32 = 300;
 
 impl Settings {
     /// Bring hand-edited values back into range.
@@ -44,6 +56,7 @@ impl Settings {
         self.content_width = self
             .content_width
             .map(|width| width.clamp(CONTENT_WIDTH_MIN, CONTENT_WIDTH_MAX));
+        self.zoom = self.zoom.map(|zoom| zoom.clamp(ZOOM_MIN, ZOOM_MAX));
         self
     }
 }
@@ -124,6 +137,7 @@ mod tests {
         assert_eq!(settings.theme, None);
         assert_eq!(settings.editor_command, None);
         assert_eq!(settings.content_width, None);
+        assert_eq!(settings.zoom, None);
     }
 
     #[test]
@@ -132,6 +146,7 @@ mod tests {
             theme: Some("nord.css".into()),
             editor_command: Some("code -w".into()),
             content_width: Some(52),
+            zoom: Some(125),
         };
 
         let json = serde_json::to_string(&settings).expect("serialize failed");
@@ -147,11 +162,13 @@ mod tests {
             theme: None,
             editor_command: Some("vim".into()),
             content_width: Some(44),
+            zoom: Some(110),
         })
         .expect("serialize failed");
 
         assert!(json.contains("editorCommand"), "got {json}");
         assert!(json.contains("contentWidth"), "got {json}");
+        assert!(json.contains("zoom"), "got {json}");
     }
 
     #[test]
@@ -183,6 +200,34 @@ mod tests {
         // None means "use the stylesheet default", which a theme may have changed —
         // so it must not be materialized into a number here.
         assert_eq!(parse(r#"{"theme": "nord.css"}"#).content_width, None);
+    }
+
+    #[test]
+    fn an_absurd_zoom_is_clamped() {
+        // Same hazard as the width, and worse in one respect: zoom scales only the
+        // article, so an absurd value fills the window with a few enormous glyphs while
+        // the chrome carries on looking fine.
+        assert_eq!(parse(r#"{"zoom": 5000}"#).zoom, Some(ZOOM_MAX));
+    }
+
+    #[test]
+    fn a_tiny_zoom_is_clamped_to_the_minimum() {
+        assert_eq!(parse(r#"{"zoom": 1}"#).zoom, Some(ZOOM_MIN));
+    }
+
+    #[test]
+    fn a_zoom_inside_the_range_is_left_alone() {
+        // Including a value off the TypeScript ladder: Rust clamps the range but has no
+        // business snapping to steps, since `zoomIn`/`zoomOut` handle an off-ladder value
+        // by stepping past it.
+        assert_eq!(parse(r#"{"zoom": 105}"#).zoom, Some(105));
+    }
+
+    #[test]
+    fn an_absent_zoom_stays_absent() {
+        // None means 100% *and* "no override", which is what lets a theme's own
+        // `--mk-zoom` apply. Materializing 100 here would silently defeat that.
+        assert_eq!(parse(r#"{"contentWidth": 44}"#).zoom, None);
     }
 
     #[test]

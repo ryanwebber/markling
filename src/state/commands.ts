@@ -100,13 +100,41 @@ export interface KeyStroke {
   shiftKey?: boolean;
 }
 
+/**
+ * Shifted punctuation folded back onto the unshifted key it shares.
+ *
+ * "⌘ +" is not a keystroke a US keyboard can produce: the `+` glyph *is* ⇧=, so the
+ * event arrives as `shiftKey` with `key: "+"`. Declaring the binding as `mod+shift+=`
+ * would then be layout-specific — on a German layout `+` is unshifted, and on a numpad it
+ * has its own key with no shift at all — so all three would need separate declarations to
+ * mean one thing.
+ *
+ * Instead the binding is declared unshifted (`mod+=`) and the event is folded onto it,
+ * which is also what browsers and editors do: ⌘= and ⌘+ both zoom in, and users reach for
+ * whichever they think of as "plus". The shift is dropped along with the glyph, since it
+ * was the shift that produced it.
+ *
+ * Deliberately limited to the zoom pair rather than a general shifted-punctuation table.
+ * A broader map would make `mod+shift+/` and `mod+?` collide, and the registry would throw
+ * on a conflict that isn't one.
+ */
+const SHIFTED_ALIASES: Readonly<Record<string, string>> = {
+  "+": "=",
+  _: "-",
+};
+
 /** The same canonical form, derived from a keystroke. */
 export function bindingOfEvent(event: KeyStroke): string {
+  const key = event.key.toLowerCase();
+  const alias = SHIFTED_ALIASES[key];
+
   return [
     event.metaKey || event.ctrlKey ? "mod" : "",
     event.altKey ? "alt" : "",
-    event.shiftKey ? "shift" : "",
-    event.key.toLowerCase(),
+    // An aliased key drops the shift: `+` already *encodes* it, so keeping both would
+    // produce `mod+shift+=`, which no command declares.
+    event.shiftKey && alias === undefined ? "shift" : "",
+    alias ?? key,
   ]
     .filter(Boolean)
     .join("+");

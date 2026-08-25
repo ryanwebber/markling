@@ -18,6 +18,7 @@ import {
 } from "./selectors.ts";
 import type { Command } from "./commands.ts";
 import type { SessionActions } from "./session.ts";
+import { DEFAULT_ZOOM, ZOOM_MAX, ZOOM_MIN, zoomIn, zoomOut } from "./zoom.ts";
 
 /** What the sidebar context menu passes as a target. */
 export interface PathTarget {
@@ -35,6 +36,9 @@ export const COMMAND_IDS = {
   goBack: "nav.back",
   goForward: "nav.forward",
   toggleSidebar: "view.toggleSidebar",
+  zoomIn: "view.zoomIn",
+  zoomOut: "view.zoomOut",
+  zoomReset: "view.zoomReset",
   editDocument: "document.edit",
   editStylesheet: "theme.editStylesheet",
   revealPlugins: "plugins.reveal",
@@ -152,6 +156,44 @@ export function createCommands(deps: CommandDeps): Command<never>[] {
       enabled: ({ state }) => state.roots.length > 0,
       run: ({ state }) =>
         actions.setSidebarCollapsed(!state.ui.sidebarCollapsed),
+    },
+    {
+      id: COMMAND_IDS.zoomIn,
+      label: "Zoom In",
+      // `mod+=` rather than `mod+shift+=`, which is what "⌘ +" literally is on a US
+      // layout. The unshifted key is the conventional declaration — every browser and
+      // editor binds it this way — and `bindingOfEvent` folds the shifted glyph onto it,
+      // so both keystrokes reach this command. See the key-alias note in `commands.ts`.
+      binding: "mod+=",
+      surfaces: ["palette", "menu"],
+      // Disabled at the ceiling rather than silently doing nothing, so the menu item
+      // greys out when there's no further to go — the same courtesy Back gets.
+      enabled: ({ state }) => (state.settings.zoom ?? DEFAULT_ZOOM) < ZOOM_MAX,
+      run: ({ state }) => actions.setZoom(zoomIn(state.settings.zoom ?? DEFAULT_ZOOM)),
+    },
+    {
+      id: COMMAND_IDS.zoomOut,
+      label: "Zoom Out",
+      binding: "mod+-",
+      surfaces: ["palette", "menu"],
+      enabled: ({ state }) => (state.settings.zoom ?? DEFAULT_ZOOM) > ZOOM_MIN,
+      run: ({ state }) => actions.setZoom(zoomOut(state.settings.zoom ?? DEFAULT_ZOOM)),
+    },
+    {
+      id: COMMAND_IDS.zoomReset,
+      label: "Actual Size",
+      binding: "mod+0",
+      surfaces: ["palette", "menu"],
+      // Enabled whenever an override *exists*, which is not the same as "the level isn't
+      // 100". Stepping down to 100 leaves `zoom: 100` in settings and an inline
+      // `--mk-zoom: 100%` on the root — an override that happens to equal the default.
+      // Gating on the level rather than its presence would strand that override: a theme
+      // shipping its own `--mk-zoom` would stay suppressed with the one command that
+      // clears it greyed out.
+      enabled: ({ state }) => state.settings.zoom !== null,
+      // Null rather than 100, so the setting returns to "unset" and a theme's own
+      // `--mk-zoom` applies again. Reset means *no override*, not "the default value".
+      run: () => actions.setZoom(null),
     },
     {
       id: COMMAND_IDS.editDocument,

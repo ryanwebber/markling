@@ -117,19 +117,42 @@ describe("menu / command agreement", () => {
 function normalizeAccelerator(accelerator: string): string {
   // Rust string escapes are still present, since this was read from source rather than
   // compiled: `"CmdOrCtrl+\\"` is a single backslash in the built binary.
-  const parts = accelerator.replace(/\\\\/g, "\\").toLowerCase().split("+");
-  const key = parts.pop() ?? "";
+  const cleaned = accelerator.replace(/\\\\/g, "\\");
+
+  // Split on the *last* `+`, mirroring muda's own parser. `CmdOrCtrl++` declares `+` as
+  // the key, so splitting on every separator would read the key as empty and compare a
+  // truncated `mod+` against the command's binding.
+  const cut = cleaned.lastIndexOf("+");
+  const rawKey = cleaned.slice(cut + 1);
+  const [modifiers, key] =
+    rawKey === ""
+      ? [cleaned.slice(0, cut).replace(/\++$/, ""), "+"]
+      : [cleaned.slice(0, cut), rawKey];
+
+  const parts = modifiers.toLowerCase().split("+");
   return [
     parts.some((p) => p.startsWith("cmdorctrl") || p.startsWith("commandorc"))
       ? "mod"
       : "",
     parts.includes("alt") || parts.includes("option") ? "alt" : "",
     parts.includes("shift") ? "shift" : "",
-    key,
+    // The menu spells zoom-in as `+` because that's the glyph macOS should render; the
+    // command declares `=`, the unshifted key an event actually reports. Folded here so
+    // the pair compares equal — the same aliasing `bindingOfEvent` does at runtime.
+    MENU_KEY_ALIASES[key.toLowerCase()] ?? key.toLowerCase(),
   ]
     .filter(Boolean)
     .join("+");
 }
+
+/**
+ * Menu key spellings that intentionally differ from the command's binding.
+ *
+ * Only the shifted-punctuation pair: the menu shows the glyph, the binding names the
+ * physical key. Kept as a table rather than special-cased inline so adding another such
+ * pair means adding a line, and so the divergence is visible rather than implied.
+ */
+const MENU_KEY_ALIASES: Readonly<Record<string, string>> = { "+": "=" };
 
 /** The same canonical form, from a command's `mod+shift+o` binding. */
 function normalizeBindingForComparison(binding: string): string {

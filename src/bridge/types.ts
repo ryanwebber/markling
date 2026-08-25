@@ -82,6 +82,15 @@ export interface Settings {
    * the unset case — including when a theme overrides it.
    */
   contentWidth: number | null;
+  /**
+   * Article zoom as a whole percentage, or null for 100%.
+   *
+   * Persisted for the same reason as the width: a zoom level you have to re-apply on
+   * every launch is worse than not having the feature. Null rather than `100` so an
+   * untouched settings file stays free of a value that means "no change" — and so the
+   * ladder in `state/zoom.ts` owns the default rather than this type.
+   */
+  zoom: number | null;
 }
 
 /**
@@ -101,6 +110,7 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: null,
   editorCommand: null,
   contentWidth: null,
+  zoom: null,
 };
 
 /**

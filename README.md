@@ -132,7 +132,9 @@ blockquote { border-left: 2px solid #444; }
 ```
 
 Design tokens are `--mk-*` custom properties on `:root` — override
-`--mk-content-width` or `--mk-font-body` to restyle broadly.
+`--mk-content-width` or `--mk-font-body` to restyle broadly. `--mk-zoom` is one of them,
+so a theme can ship a larger default reading size; the user's own ⌘+/⌘- choice still wins,
+because it's applied as an inline property on `<html>`.
 
 Themes are plain CSS files in `themes/` next to it, seeded with an example on
 first use. A theme is applied *before* `custom.css`, so your own tweaks always
@@ -148,7 +150,8 @@ which means "use the built-in behaviour":
 {
   "theme": "default.css",
   "editorCommand": "code -w",
-  "contentWidth": 45
+  "contentWidth": 45,
+  "zoom": 110
 }
 ```
 
@@ -162,6 +165,15 @@ which means "use the built-in behaviour":
   final argument.
 - **`contentWidth`** — article width in `rem`, 24–90. Set by dragging the width handle;
   null uses the theme's own width.
+- **`zoom`** — article zoom as a whole percentage, 50–300. Set from the View menu or
+  ⌘+ / ⌘- / ⌘0, and it scales **only the article** — the titlebar and sidebar stay at
+  native size, the way a browser's page zoom leaves its toolbar alone. Null means 100%
+  *and* "no override", which is what lets a theme set its own `--mk-zoom`.
+
+  Zoom and `contentWidth` are independent and compose: the width sets the measure in
+  `rem`, and the zoom scales that measure along with the type, padding, and images. So
+  zooming magnifies the page rather than reflowing it into a narrower column, which is
+  what a font-size change would do.
 
 ## Local images
 

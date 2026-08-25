@@ -101,3 +101,27 @@ export function applyContentWidth(rem: number | null): void {
   }
   root.style.setProperty("--mk-content-width", `${rem}rem`);
 }
+
+/**
+ * Set the article zoom, or clear it with null.
+ *
+ * An inline custom property on `<html>` for both reasons `applyContentWidth` gives: it
+ * beats any `:root` rule a theme might carry regardless of layer order, and it's a single
+ * property write rather than a stylesheet re-parse.
+ *
+ * Read by `mk-app`'s scroller wrapper as `zoom: var(--mk-zoom)`. Written here rather than
+ * as an inline style on that element so the value sits beside `--mk-content-width` — one
+ * place to look for "what has the user scaled" — and so `custom.css` can see the level
+ * the user chose and respond to it.
+ *
+ * The property is *removed* rather than set to `100%` when cleared, which is what lets a
+ * theme define its own `--mk-zoom` and have it take effect again.
+ */
+export function applyZoom(percent: number | null): void {
+  const root = document.documentElement;
+  if (percent === null) {
+    root.style.removeProperty("--mk-zoom");
+    return;
+  }
+  root.style.setProperty("--mk-zoom", `${percent}%`);
+}

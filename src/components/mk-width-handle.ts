@@ -167,6 +167,21 @@ export class MkWidthHandle extends LitElement {
   @property({ type: Number })
   accessor defaultWidth = 44;
 
+  /**
+   * The article's zoom factor — 1 at 100%, 2 at 200%.
+   *
+   * Needed because the width is set in `rem` but dragged in pointer pixels, and zoom
+   * changes the exchange rate between them: a `rem` inside a zoomed article occupies
+   * `zoom × root font size` pixels on screen. Without this the grip drifts away from the
+   * pointer at any non-default zoom — at 200% the article's edge moves twice as far as the
+   * cursor, which is precisely the 1:1 tracking this component exists to preserve.
+   *
+   * Supplied by the shell rather than read here: zoom lives in settings, and this
+   * component takes no store.
+   */
+  @property({ type: Number })
+  accessor scale = 1;
+
   @property({ type: Boolean, reflect: true })
   accessor dragging = false;
 
@@ -234,8 +249,9 @@ export class MkWidthHandle extends LitElement {
     this.#startX = event.clientX;
     this.#startWidth = this.width ?? this.defaultWidth;
     // Sampled from the root font size, so a user who changed `--mk-font-size` gets a
-    // handle that still tracks their pointer 1:1.
-    this.#pixelsPerRem = pixelsPerRem();
+    // handle that still tracks their pointer 1:1 — then scaled by the article's zoom,
+    // which multiplies how many screen pixels one `rem` of measure occupies.
+    this.#pixelsPerRem = pixelsPerRem() * (this.scale > 0 ? this.scale : 1);
     this.dragging = true;
     this.live = this.#startWidth;
 

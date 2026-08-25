@@ -14,6 +14,7 @@ import "./mk-width-handle.ts";
 interface Handle extends HTMLElement {
   width: number | null;
   defaultWidth: number;
+  scale: number;
   dragging: boolean;
   updateComplete: Promise<unknown>;
 }
@@ -36,10 +37,12 @@ const REM = 16;
 
 async function setup(
   width: number | null = null,
+  scale = 1,
 ): Promise<{ handle: Handle; hit: HTMLElement; changes: WidthChange[] }> {
   const handle = document.createElement("mk-width-handle") as Handle;
   handle.width = width;
   handle.defaultWidth = 44;
+  handle.scale = scale;
 
   const changes: WidthChange[] = [];
   handle.addEventListener("mk-content-width", (event) => {
@@ -91,6 +94,37 @@ describe("dragging", () => {
     drag(hit, -2 * REM);
 
     expect(changes[0].width).toBe(44 - 4);
+  });
+
+  test("accounts for zoom when converting pointer travel to rem", async () => {
+    // A `rem` of measure occupies `zoom × root font size` screen pixels, so at 200% the
+    // same pointer travel is half as many rem. Ignoring the scale makes the article's
+    // edge move twice as far as the cursor — the grip slides out from under the pointer,
+    // which is exactly the 1:1 tracking this component exists to preserve.
+    const { hit, changes } = await setup(44, 2);
+
+    drag(hit, 2 * REM);
+
+    // Half the unzoomed result (+4), because each screen pixel now buys half a rem.
+    expect(changes[0].width).toBe(44 + 2);
+  });
+
+  test("zooming out makes the same travel worth more rem", async () => {
+    const { hit, changes } = await setup(44, 0.5);
+
+    drag(hit, 2 * REM);
+
+    expect(changes[0].width).toBe(44 + 8);
+  });
+
+  test("a nonsensical scale falls back to 1:1 rather than collapsing the article", async () => {
+    // A zero or negative scale would divide by zero and send the width to a clamp on the
+    // first pointer move. Unreachable through the UI, but the property is public.
+    const { hit, changes } = await setup(44, 0);
+
+    drag(hit, 2 * REM);
+
+    expect(changes[0].width).toBe(44 + 4);
   });
 
   test("starts from the default width when none is set", async () => {

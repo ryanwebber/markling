@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { CONTENT_WIDTH_MAX, CONTENT_WIDTH_MIN } from "../bridge/types.ts";
 import { canGoBack, canGoForward } from "./selectors.ts";
 import { createHarness, SAMPLE_FILES, type Harness } from "../test/harness.ts";
+import { DEFAULT_ZOOM, ZOOM_MAX, ZOOM_MIN } from "./zoom.ts";
 
 /**
  * Give the node environment a frame loop, so `yieldToPaint` takes its real path.
@@ -803,6 +804,7 @@ describe("preferences and themes", () => {
       theme: null,
       editorCommand: null,
       contentWidth: null,
+      zoom: null,
     });
   });
 });
@@ -960,6 +962,164 @@ describe("content width", () => {
     await h.actions.setContentWidth(52);
 
     expect(h.state().settings.contentWidth).toBe(52);
+  });
+});
+
+describe("zoom", () => {
+  test("applies and persists a level", async () => {
+    const h = createHarness();
+
+    await h.actions.setZoom(125);
+
+    expect(h.appliedZoom.at(-1)).toBe(125);
+    expect(h.state().settings.zoom).toBe(125);
+    expect(h.ipc.calls.settingsWrites.at(-1)).toMatchObject({ zoom: 125 });
+  });
+
+  test("clears the override with null", async () => {
+    // Null rather than 100, so a theme's own --mk-zoom applies again. "Actual size"
+    // means *no override*, not "the default value".
+    const h = createHarness({ settings: { zoom: 150 } });
+    await h.actions.loadPreferences();
+
+    await h.actions.setZoom(null);
+
+    expect(h.appliedZoom.at(-1)).toBeNull();
+    expect(h.state().settings.zoom).toBeNull();
+  });
+
+  test("clamps an out-of-range level", async () => {
+    const h = createHarness();
+
+    await h.actions.setZoom(5000);
+
+    expect(h.state().settings.zoom).toBe(ZOOM_MAX);
+    expect(h.appliedZoom.at(-1)).toBe(ZOOM_MAX);
+  });
+
+  test("clamps a level below the minimum", async () => {
+    const h = createHarness();
+
+    await h.actions.setZoom(1);
+
+    expect(h.state().settings.zoom).toBe(ZOOM_MIN);
+  });
+
+  test("rounds to a whole percentage", async () => {
+    // The value becomes a CSS percentage and a settings field; neither wants 112.5.
+    const h = createHarness();
+
+    await h.actions.setZoom(112.5);
+
+    expect(h.state().settings.zoom).toBe(113);
+    expect(h.appliedZoom.at(-1)).toBe(113);
+  });
+
+  test("does not write settings when the level is unchanged", async () => {
+    // Holding ⌘+ at the ceiling repeats the keystroke, and each repeat clamps to the
+    // same value — a disk write per keyboard repeat for a value that didn't move.
+    const h = createHarness({ settings: { zoom: ZOOM_MAX } });
+    await h.actions.loadPreferences();
+    const before = h.ipc.calls.settingsWrites.length;
+
+    await h.actions.setZoom(ZOOM_MAX);
+
+    expect(h.ipc.calls.settingsWrites.length).toBe(before);
+    expect(h.state().settings.zoom).toBe(ZOOM_MAX);
+  });
+
+  test("still applies an unchanged level", async () => {
+    // The write is skipped, not the application: state and the DOM must not diverge
+    // just because the value matched.
+    const h = createHarness({ settings: { zoom: 125 } });
+    await h.actions.loadPreferences();
+
+    await h.actions.setZoom(125);
+
+    expect(h.appliedZoom.at(-1)).toBe(125);
+  });
+
+  test("a failed persist still leaves the level applied", async () => {
+    // Same trade as the width and the theme: the user has already seen the result.
+    const h = createHarness();
+    h.ipc.failNext("settingsWrites", { kind: "io", message: "disk full" });
+
+    await h.actions.setZoom(150);
+
+    expect(h.state().settings.zoom).toBe(150);
+    expect(h.appliedZoom.at(-1)).toBe(150);
+    expect(h.state().notice).toContain("disk full");
+  });
+
+  test("applies a persisted level on load", async () => {
+    const h = createHarness({ settings: { zoom: 125 } });
+
+    await h.actions.loadPreferences();
+
+    expect(h.appliedZoom.at(-1)).toBe(125);
+    expect(h.state().settings.zoom).toBe(125);
+  });
+
+  test("does not apply a level when none is stored", async () => {
+    // The token default must stay in effect, including a theme's override of it.
+    const h = createHarness();
+
+    await h.actions.loadPreferences();
+
+    expect(h.appliedZoom).toEqual([]);
+    expect(h.state().settings.zoom).toBeNull();
+  });
+
+  test("clamps a hand-edited level on load", async () => {
+    // settings.json is editable. Rust clamps too, but the browser dev loop reads
+    // through the mock — a level only some builds sanitize would surface as a
+    // difference between them.
+    const h = createHarness({ settings: { zoom: 5000 } });
+
+    await h.actions.loadPreferences();
+
+    expect(h.state().settings.zoom).toBe(ZOOM_MAX);
+    expect(h.appliedZoom.at(-1)).toBe(ZOOM_MAX);
+  });
+
+  test("keeps an off-ladder level from a hand-edited file", async () => {
+    // Snapping to the nearest step would silently rewrite what the user typed, and
+    // stepping already copes with an off-ladder starting point.
+    const h = createHarness({ settings: { zoom: 105 } });
+
+    await h.actions.loadPreferences();
+
+    expect(h.state().settings.zoom).toBe(105);
+  });
+
+  test("applies the zoom before the theme", async () => {
+    // Both can set --mk-zoom. The user's explicit choice must land last, so a theme
+    // can't override the level they chose.
+    const h = createHarness({
+      themes: { "big.css": ":root { --mk-zoom: 130% }" },
+      settings: { theme: "big.css", zoom: DEFAULT_ZOOM },
+    });
+
+    await h.actions.loadPreferences();
+
+    expect(h.appliedZoom).toEqual([DEFAULT_ZOOM]);
+    expect(h.appliedTheme.at(-1)).toContain("130%");
+  });
+
+  test("zoom and width are independent", async () => {
+    // They set different properties and are persisted in the same object, so a bug in
+    // either write path would clobber the other.
+    const h = createHarness();
+
+    await h.actions.setContentWidth(52);
+    await h.actions.setZoom(125);
+
+    expect(h.state().settings.contentWidth).toBe(52);
+    expect(h.state().settings.zoom).toBe(125);
+    expect(h.ipc.calls.settingsWrites.at(-1)).toMatchObject({
+      contentWidth: 52,
+      zoom: 125,
+    });
   });
 });
 

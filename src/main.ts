@@ -51,6 +51,7 @@ import {
   applyContentWidth,
   applyTheme,
   applyUserStylesheet,
+  applyZoom,
 } from "./theme/stylesheet.ts";
 
 import "./styles/tokens.css";
@@ -146,6 +147,16 @@ async function boot(): Promise<void> {
     applyStylesheet: applyUserStylesheet,
     applyTheme,
     applyContentWidth,
+    // Wrapped so the reader keeps their place across a zoom step: the article re-lays-out
+    // at the new scale, so the same `scrollTop` would point at different content. The
+    // shell owns the scroller, and it needs to measure either side of the property write
+    // — hence a wrapper here rather than the action calling two things in order.
+    //
+    // Falls back to applying directly before the shell mounts, which is when
+    // `loadPreferences` restores a persisted level. There is nothing on screen to hold in
+    // place at that point, so there is nothing to anchor.
+    applyZoom: (percent) =>
+      shell ? shell.anchorZoom(() => applyZoom(percent)) : applyZoom(percent),
     scroll,
     openExternal: async (href) => {
       if (tauri) {

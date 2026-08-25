@@ -44,6 +44,7 @@ import {
 } from "../state/selectors.ts";
 import type { ScrollPort, SessionActions, Session } from "../state/session.ts";
 import type { Store } from "../state/store.ts";
+import { DEFAULT_ZOOM } from "../state/zoom.ts";
 import { chromeBase } from "../styles/chrome.ts";
 import type { Configurable } from "./configurable.ts";
 import { gripPosition } from "./handle-position.ts";
@@ -119,6 +120,32 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
         min-height: 0;
         overflow-y: auto;
         overscroll-behavior: contain;
+      }
+
+      /* Article zoom.
+       *
+       * On the *slot wrapper*, not .main: .main is the scroll container, and zoom on a
+       * scroller scales its own scrollbar and — worse — its scroll offsets, so every
+       * zoom step would move the reader's position. Scaling the content inside it
+       * instead leaves the scroller unscaled and lets it recompute a scroll range from
+       * the content's new height, which is what a browser's page zoom does.
+       *
+       * The zoom property rather than transform: scale(), and this is the whole reason
+       * the feature is one declaration. A transform doesn't affect layout, so a scaled
+       * article would keep its unscaled box: too narrow to fill the pane at 150% and
+       * reserving empty space below it at 50% — the same trap mk-preview-card has to
+       * correct for with a measured stage height. Zoom participates in layout, so the
+       * article re-wraps at its new size and the scroller's range follows for free.
+       *
+       * Also deliberately not --mk-font-size: that would grow the type inside a measure
+       * still specified in unscaled rem, so each step would re-wrap the text into a
+       * narrower-looking column rather than magnifying the page. Zoom scales the
+       * measure, the padding, and the images along with the type.
+       *
+       * Chrome is outside this element and stays at native size, which is the point —
+       * the titlebar and sidebar are not part of the document. */
+      .slotted {
+        zoom: var(--mk-zoom, 100%);
       }
 
       /* The article is a slotted light-DOM child, not rendered in this shadow
@@ -285,6 +312,8 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
   #modified!: StoreController<Session, number | null>;
   #documentReady!: StoreController<Session, boolean>;
   #contentWidth!: StoreController<Session, number | null>;
+  /** Drives the width handle's pixels-per-rem, which zoom scales. See `mk-width-handle`. */
+  #zoom!: StoreController<Session, number | null>;
   #pendingOpen!: StoreController<Session, Session["pendingExternalOpen"]>;
 
   @state()
@@ -462,6 +491,7 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
       store,
       (s) => s.settings.contentWidth,
     );
+    this.#zoom = new StoreController(this, store, (s) => s.settings.zoom);
     this.#pendingOpen = new StoreController(
       this,
       store,
@@ -492,6 +522,49 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
 
   get #scroller(): HTMLElement | null {
     return this.renderRoot?.querySelector<HTMLElement>(".main") ?? null;
+  }
+
+  /**
+   * Run a zoom change without losing the reader's place.
+   *
+   * Zoom re-lays-out the article, so its height changes while `scrollTop` does not —
+   * meaning the same offset now points at different content. Halfway through a long
+   * document, one ⌘+ would jump the reader backwards by a screenful or more, and enough
+   * steps out would land them at the end of the document.
+   *
+   * The fix is proportional: because zoom scales the whole article uniformly, the content
+   * at the top of the viewport sits at the same *fraction* of the total height before and
+   * after. Scaling `scrollTop` by the height ratio therefore keeps that content exactly
+   * where it was, without measuring a single element.
+   *
+   * Takes the change as a callback rather than a level so the measurement can't be
+   * separated from the thing it measures — reading the height and applying the zoom have
+   * to be adjacent, and the write in between must be synchronous. `zoom` affects layout,
+   * so reading `scrollHeight` immediately after forces the reflow this depends on. That's
+   * a deliberate synchronous layout: it happens once per keystroke, not per frame.
+   */
+  anchorZoom(apply: () => void): void {
+    const scroller = this.#scroller;
+    if (!scroller) {
+      apply();
+      return;
+    }
+
+    const before = scroller.scrollHeight;
+    const offset = scroller.scrollTop;
+
+    apply();
+
+    // An empty pane has nothing to anchor, and dividing by it would yield NaN — which
+    // assigning to `scrollTop` silently turns into 0.
+    if (before <= 0 || offset <= 0) return;
+
+    // Reading `scrollHeight` here is what forces the reflow the ratio needs.
+    const after = scroller.scrollHeight;
+    scroller.scrollTop = Math.round(offset * (after / before));
+
+    // The grip tracks the article's measured edge, which zoom has just moved.
+    this.#measureHandle();
   }
 
   /**
@@ -897,6 +970,7 @@ export class MkApp extends LitElement implements Configurable<AppDeps> {
               <mk-width-handle
                 .width=${this.#contentWidth.value}
                 .defaultWidth=${this.#defaultContentWidth()}
+                .scale=${(this.#zoom.value ?? DEFAULT_ZOOM) / 100}
                 style=${this.handlePosition
                   ? `--mk-handle-x:${this.handlePosition.x}px; --mk-handle-y:${this.handlePosition.y}px`
                   : ""}

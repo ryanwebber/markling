@@ -130,6 +130,13 @@ export interface Harness {
    * `--mk-content-width`, so which was applied last is the assertion.
    */
   appliedWidth: (number | null)[];
+  /**
+   * Every zoom level applied, in order.
+   *
+   * Order matters for the same reason as the width: a theme can carry `--mk-zoom` too,
+   * so which was applied last is the assertion.
+   */
+  appliedZoom: (number | null)[];
   state(): Session;
   /**
    * Let the store's microtask-batched notifications flush.
@@ -175,6 +182,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
   const appliedCss: string[] = [];
   const appliedTheme: string[] = [];
   const appliedWidth: (number | null)[] = [];
+  const appliedZoom: (number | null)[] = [];
 
   const actions = createSessionActions({
     store,
@@ -189,6 +197,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     applyStylesheet: (css) => appliedCss.push(css),
     applyTheme: (css) => appliedTheme.push(css),
     applyContentWidth: (rem) => appliedWidth.push(rem),
+    applyZoom: (percent) => appliedZoom.push(percent),
   });
 
   return {
@@ -202,6 +211,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     appliedCss,
     appliedTheme,
     appliedWidth,
+    appliedZoom,
     state: () => store.state,
     flush: () => new Promise<void>((resolve) => queueMicrotask(resolve)),
   };

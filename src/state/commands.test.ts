@@ -10,6 +10,7 @@ import {
   type CommandRegistry,
 } from "./commands.ts";
 import { initialSession, type Session } from "./session.ts";
+import { DEFAULT_ZOOM, ZOOM_MAX, ZOOM_MIN } from "./zoom.ts";
 
 /** A registry over fixed state, for testing the mechanism in isolation. */
 function registryOver(state: Session = initialSession()): CommandRegistry {
@@ -57,6 +58,32 @@ describe("bindingOfEvent", () => {
     const ctrl = { key: "o", ctrlKey: true };
     const meta = { key: "o", metaKey: true };
     expect(bindingOfEvent(ctrl)).toBe(bindingOfEvent(meta));
+  });
+
+  test("folds the plus glyph onto the unshifted key", () => {
+    // ⌘+ is physically ⌘⇧= on a US layout, so the event arrives as `shiftKey` with
+    // `key: "+"`. Both spellings have to reach one `mod+=` command.
+    expect(bindingOfEvent({ key: "+", metaKey: true, shiftKey: true })).toBe("mod+=");
+    expect(bindingOfEvent({ key: "=", metaKey: true })).toBe("mod+=");
+  });
+
+  test("folds an unshifted plus too", () => {
+    // A numpad `+` and a German layout both report `+` without shift. Neither should
+    // become a binding nothing declares.
+    expect(bindingOfEvent({ key: "+", metaKey: true })).toBe("mod+=");
+  });
+
+  test("folds underscore onto the minus key", () => {
+    expect(bindingOfEvent({ key: "_", metaKey: true, shiftKey: true })).toBe("mod+-");
+    expect(bindingOfEvent({ key: "-", metaKey: true })).toBe("mod+-");
+  });
+
+  test("leaves other shifted keys alone", () => {
+    // The aliasing is deliberately limited to the zoom pair — a general table would
+    // make `mod+shift+/` and `mod+?` collide.
+    expect(bindingOfEvent({ key: "?", metaKey: true, shiftKey: true })).toBe(
+      "mod+shift+?",
+    );
   });
 });
 
@@ -403,5 +430,85 @@ describe("app commands", () => {
 
     expect(ids).toContain(COMMAND_IDS.copyPath);
     expect(ids).toContain(COMMAND_IDS.copyRelativePath);
+  });
+
+  test("zoom in steps up from the unzoomed default", async () => {
+    const { h, registry } = await setup();
+
+    registry.invoke(COMMAND_IDS.zoomIn);
+    await h.flush();
+
+    expect(h.state().settings.zoom).toBe(110);
+  });
+
+  test("zoom out steps down from the unzoomed default", async () => {
+    const { h, registry } = await setup();
+
+    registry.invoke(COMMAND_IDS.zoomOut);
+    await h.flush();
+
+    expect(h.state().settings.zoom).toBe(90);
+  });
+
+  test("zoom in is disabled at the maximum", async () => {
+    // A menu item that does nothing is worse than one greyed out.
+    const { h, registry } = await setup();
+    await h.actions.setZoom(ZOOM_MAX);
+
+    expect(registry.isEnabled(COMMAND_IDS.zoomIn)).toBe(false);
+    expect(registry.isEnabled(COMMAND_IDS.zoomOut)).toBe(true);
+  });
+
+  test("zoom out is disabled at the minimum", async () => {
+    const { h, registry } = await setup();
+    await h.actions.setZoom(ZOOM_MIN);
+
+    expect(registry.isEnabled(COMMAND_IDS.zoomOut)).toBe(false);
+    expect(registry.isEnabled(COMMAND_IDS.zoomIn)).toBe(true);
+  });
+
+  test("actual size is enabled whenever an override exists", async () => {
+    // Gated on the override's *presence*, not on the level differing from 100. Stepping
+    // down to 100 leaves an inline `--mk-zoom: 100%` on the root, which would suppress a
+    // theme's own zoom — so the command that clears it has to stay reachable there.
+    const { h, registry } = await setup();
+    expect(registry.isEnabled(COMMAND_IDS.zoomReset)).toBe(false);
+
+    await h.actions.setZoom(150);
+    expect(registry.isEnabled(COMMAND_IDS.zoomReset)).toBe(true);
+
+    await h.actions.setZoom(DEFAULT_ZOOM);
+    expect(registry.isEnabled(COMMAND_IDS.zoomReset)).toBe(true);
+
+    await h.actions.setZoom(null);
+    expect(registry.isEnabled(COMMAND_IDS.zoomReset)).toBe(false);
+  });
+
+  test("actual size clears the override rather than setting 100", async () => {
+    // Null is what lets a theme's own --mk-zoom apply again.
+    const { h, registry } = await setup();
+    await h.actions.setZoom(150);
+
+    registry.invoke(COMMAND_IDS.zoomReset);
+    await h.flush();
+
+    expect(h.state().settings.zoom).toBeNull();
+  });
+
+  test("the zoom shortcuts reach their commands", async () => {
+    // The whole point of the key aliasing: ⌘+ (⌘⇧= physically) and ⌘= are one verb.
+    const { h, registry } = await setup();
+
+    expect(registry.handleKey({ key: "+", metaKey: true, shiftKey: true })).toBe(true);
+    await h.flush();
+    expect(h.state().settings.zoom).toBe(110);
+
+    expect(registry.handleKey({ key: "-", metaKey: true })).toBe(true);
+    await h.flush();
+    expect(h.state().settings.zoom).toBe(DEFAULT_ZOOM);
+
+    expect(registry.handleKey({ key: "0", metaKey: true })).toBe(true);
+    await h.flush();
+    expect(h.state().settings.zoom).toBeNull();
   });
 });
